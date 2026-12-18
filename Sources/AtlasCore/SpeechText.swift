@@ -73,3 +73,13 @@ public enum SpeechText {
         return p.isEmojiPresentation || (p.isEmoji && scalar.value > 0x238C)
     }
 }
+
+extension SpeechText {
+    public static func englishTitle(_ line:String) -> String? {
+        guard line.hasPrefix("Çalıyor: ") else { return nil }
+        let title = String(line.dropFirst(9))
+        guard title.range(of:"[çğıöşüÇĞİÖŞÜ]", options:.regularExpression) == nil,
+              title.range(of:#"(?i)\b(the|my|you|red|love|is|day|hand|right|johnny|radiohead|hurt|creep|lovesong|weapon)\b"#,options:.regularExpression) != nil else { return nil }
+        return title
+    }
+}

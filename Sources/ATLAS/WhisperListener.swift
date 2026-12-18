@@ -50,7 +50,10 @@ final class WhisperServer {
     func transcribe(_ wav: Data) async -> String? {
         guard let result = try? await session.data(for: WhisperRequest.transcribe(wav: wav, port: WhisperRequest.port)),
               (result.1 as? HTTPURLResponse)?.statusCode == 200 else { return nil }
-        return WhisperRequest.parse(result.0)
+        guard let text = WhisperRequest.parse(result.0), !text.isEmpty else { return nil }
+        let score = (try? JSONDecoder().decode(JSONValue.self,from:result.0))?["avg_logprob"]?.doubleValue
+        if let score, score < -1.0 { return "[ses belirsiz]" }
+        return text
     }
 
     func shutdown() {
@@ -71,6 +74,14 @@ final class WhisperListener: Listener {
     static let sampleRate = 16_000.0
     var onTranscribing: (() -> Void)?
 
+    var onLevel: ((Double) -> Void)?
+    var interrupt: (() -> Void)? {
+        didSet { monitorID = UUID(); buffer.removeAll(); busy = false }
+    }
+    private var monitorID = UUID()
+    private var buffer = [Float]()
+    private var busy = false
+    private var generation = 0
     private let server: WhisperServer
     private let engine = AVAudioEngine()
     private let target = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: sampleRate, channels: 1, interleaved: false)!
@@ -87,18 +98,23 @@ final class WhisperListener: Listener {
     }
 
     func listen(timeout: TimeInterval) async -> String? {
-        guard await server.ensureRunning() else { return nil }
+        let current = generation
+        guard await server.ensureRunning(), current == generation else { return nil }
         let started = Date()
-        while true {
+        while current == generation && !Task.isCancelled {
             let remaining = timeout - Date().timeIntervalSince(started)
             guard remaining > 0, let audio = await capture(timeout: remaining) else { return nil }
             onTranscribing?()
             let wav = WAVEncoder.pcm16(samples: audio, sampleRate: Int(Self.sampleRate))
-            if let text = await server.transcribe(wav), let clean = TranscriptFilter.clean(text) { return clean }
+            if let text = await server.transcribe(wav), current == generation, let clean = TranscriptFilter.clean(text) { return clean }
         }
+        return nil
     }
 
     func stop() {
+        generation += 1
+        interrupt = nil
+        preRoll.removeAll()
         finish(nil)
         if engine.isRunning { engine.stop() }
         if tapInstalled {
@@ -161,11 +177,36 @@ final class WhisperListener: Listener {
 
     private func process(_ samples: [Float]) {
         guard !samples.isEmpty else { return }
+        let level = (samples.reduce(Float.zero) { $0 + $1 * $1 } / Float(samples.count)).squareRoot()
+        onLevel?(Double(level)*10)
+        if interrupt != nil {
+            buffer.append(contentsOf:samples)
+            if buffer.count > 24000 { buffer.removeFirst(buffer.count - 24000) }
+            if !busy, buffer.count >= 20800 {
+                let chunk = buffer
+                buffer = Array(buffer.suffix(8000))
+                guard chunk.contains(where:{ abs($0) > 0.07 }) else { return }
+                busy = true
+                let id = monitorID
+                Task {
+                    let wav = WAVEncoder.pcm16(samples:chunk,sampleRate:16000)
+                    let text = await server.transcribe(wav)
+                    guard id == monitorID else { return }
+                    busy = false
+                    if let text {
+                        let key = text.lowercased().filter { $0.isLetter }
+                        if ["atlas","atlasdur","atlassus","atlasbekle"].contains(key) { interrupt?() }
+                    }
+                }
+            }
+            return
+        }
+        guard continuation != nil else { return }
         preRoll.append(contentsOf: samples)
         if preRoll.count > 4_800 { preRoll.removeFirst(preRoll.count - 4_800) } // 0.3 s before speech starts
-        guard continuation != nil else { return } // not listening (e.g. ATLAS is speaking)
 
-        let rms = (samples.reduce(0) { $0 + $1 * $1 } / Float(samples.count)).squareRoot()
+
+        let rms = level
         switch activity.feed(rms: rms, duration: Double(samples.count) / Self.sampleRate) {
         case .started:
             collecting = true
@@ -184,6 +225,7 @@ final class WhisperListener: Listener {
         timeoutTimer?.invalidate()
         timeoutTimer = nil
         collecting = false
+        preRoll.removeAll()
         let continuation = self.continuation
         self.continuation = nil
         continuation?.resume(returning: audio)

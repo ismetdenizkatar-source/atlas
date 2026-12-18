@@ -26,7 +26,7 @@ def to_audio(raw: bytes) -> np.ndarray:
     return audio
 
 
-def transcribe(audio: np.ndarray) -> str:
+def transcribe(audio: np.ndarray) -> dict:
     with LOCK:
         result = mlx_whisper.transcribe(
             audio,
@@ -38,7 +38,18 @@ def transcribe(audio: np.ndarray) -> str:
             no_speech_threshold=0.6,
         )
     segments = [s for s in result.get("segments", []) if s.get("no_speech_prob", 0.0) < 0.6]
-    return " ".join(s.get("text", "").strip() for s in segments).strip()
+    # Compare a second language hypothesis only when the first pass is uncertain.
+    def score(rows):
+        return sum(row.get("avg_logprob", -2) for row in rows) / max(1, len(rows)) if rows else -2
+    if segments and score(segments) < -0.65 and len(audio) <= 96000:
+        with LOCK:
+            other = mlx_whisper.transcribe(audio, path_or_hf_repo=MODEL, language="en",
+                                           condition_on_previous_text=False, temperature=0.0)
+        english = [s for s in other.get("segments", []) if s.get("no_speech_prob", 1) < 0.5]
+        if score(english) > score(segments) + 0.25:
+            segments = english
+    return {"text": " ".join(s.get("text", "").strip() for s in segments).strip(),
+            "avg_logprob": score(segments)}
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -62,7 +73,7 @@ class Handler(BaseHTTPRequestHandler):
             return
         try:
             length = int(self.headers.get("Content-Length", "0"))
-            self._send(200, {"text": transcribe(to_audio(self.rfile.read(length)))})
+            self._send(200, transcribe(to_audio(self.rfile.read(length))))
         except Exception as error:  # a bad request must not kill the server
             self._send(400, {"error": str(error)})
 

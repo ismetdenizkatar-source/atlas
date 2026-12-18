@@ -8,6 +8,12 @@ final class PiperSpeaker: NSObject, Speaker, AVAudioPlayerDelegate {
     static let notInstalled = "Erkek ses (Piper) henüz kurulu değil, şimdilik Mac'in kendi sesiyle konuşuyorum. Ayarlar → Ses → Sesi Kur ile kurabilirsin."
     static let failed = "Piper sesi başlatılamadı, şimdilik Mac'in kendi sesiyle konuşuyorum. Ayarlar'dan Sesi Kur'u tekrar deneyebilirsin."
 
+    var level: Double {
+        guard let player, player.isPlaying else { return 0 }
+        player.updateMeters()
+        return pow(10.0,Double(player.averagePower(forChannel:0))/35)
+    }
+
     var onFallback: ((String) -> Void)?
 
     let paths: PiperPaths
@@ -30,10 +36,15 @@ final class PiperSpeaker: NSObject, Speaker, AVAudioPlayerDelegate {
 
     func speak(_ text: String) async {
         stopped = false
+        // Keep English titles on a native English voice instead of spelling them in Turkish.
+        if let title = SpeechText.englishTitle(text) {
+            await fallback.speak(title,language:"en-US")
+            return
+        }
         let chunks = SpeechText.chunks(text)
         guard !chunks.isEmpty else { return }
         guard await ensureServer() else {
-            await fallback.speak(text)
+            if !stopped { await fallback.speak(text) }
             return
         }
 
@@ -119,6 +130,7 @@ final class PiperSpeaker: NSObject, Speaker, AVAudioPlayerDelegate {
     private func play(_ data: Data) async {
         guard !stopped, let player = try? AVAudioPlayer(data: data) else { return }
         self.player = player
+        player.isMeteringEnabled = true
         player.delegate = self
         await withCheckedContinuation { continuation in
             playContinuation = continuation

@@ -14,9 +14,17 @@ final class MacSpeaker: NSObject, Speaker, AVSpeechSynthesizerDelegate {
     }
 
     func speak(_ text: String) async {
+        await speak(text, language:"tr-TR")
+    }
+
+    func speak(_ text: String, language: String) async {
         stop()
         let utterance = AVSpeechUtterance(string: text)
-        utterance.voice = AVSpeechSynthesisVoice(language: "tr-TR")
+        utterance.voice = AVSpeechSynthesisVoice.speechVoices().filter {
+            $0.language == language && $0.gender == .male
+        }.max { $0.quality.rawValue < $1.quality.rawValue } ?? AVSpeechSynthesisVoice(language:language)
+        utterance.pitchMultiplier = 0.94
+        utterance.rate = 0.49
         current = utterance
         await withCheckedContinuation { continuation in
             self.continuation = continuation

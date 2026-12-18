@@ -4,6 +4,7 @@ import AtlasCore
 /// The chat window: transcript, input field, send button, status line.
 @MainActor
 final class ChatWindowController: NSWindowController {
+    let orb = VoiceOrb()
     var conversation: Conversation?
     var onNeedSettings: (() -> Void)?
     var onTalk: (() -> Void)?
@@ -12,17 +13,19 @@ final class ChatWindowController: NSWindowController {
     private var transcript: NSTextView { scroll.documentView as! NSTextView }
     private let input = NSTextField()
     private let sendButton = NSButton(title: "Gönder", target: nil, action: nil)
-    private let micButton = NSButton(title: "🎤 Konuş", target: nil, action: nil)
+    private let micButton = NSButton(title: "Konuş", target: nil, action: nil)
     private let linkButton = NSButton(title: "Sayfayı aç", target: nil, action: nil)
     private let statusLabel = NSTextField(labelWithString: "Hazır")
     private var pendingLink: URL?
 
     init() {
         let window = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 420, height: 560),
+            contentRect: NSRect(x: 0, y: 0, width: 490, height: 685),
             styleMask: [.titled, .closable, .miniaturizable, .resizable],
             backing: .buffered, defer: false)
-        window.title = "ATLAS"
+        window.title = "ATLAS   ·   BruPer Labs"
+        window.appearance = NSAppearance(named:.darkAqua)
+        window.backgroundColor = NSColor(calibratedRed:0.05,green:0.07,blue:0.055,alpha:1)
         window.minSize = NSSize(width: 360, height: 400)
         window.isReleasedWhenClosed = false
         window.center()
@@ -36,6 +39,8 @@ final class ChatWindowController: NSWindowController {
         guard let content = window?.contentView else { return }
 
         transcript.isEditable = false
+        transcript.drawsBackground = false
+        scroll.drawsBackground = false
         transcript.isSelectable = true
         transcript.textContainerInset = NSSize(width: 10, height: 10)
         transcript.font = .systemFont(ofSize: 14)
@@ -67,14 +72,18 @@ final class ChatWindowController: NSWindowController {
         bottom.alignment = .leading
         bottom.spacing = 6
 
-        for view in [scroll, bottom] {
+        for view in [orb, scroll, bottom] {
             view.translatesAutoresizingMaskIntoConstraints = false
             content.addSubview(view)
         }
         inputRow.translatesAutoresizingMaskIntoConstraints = false
 
         NSLayoutConstraint.activate([
-            scroll.topAnchor.constraint(equalTo: content.topAnchor),
+            orb.topAnchor.constraint(equalTo:content.topAnchor),
+            orb.heightAnchor.constraint(equalToConstant:142),
+            orb.widthAnchor.constraint(equalTo:content.widthAnchor),
+            orb.centerXAnchor.constraint(equalTo:content.centerXAnchor),
+            scroll.topAnchor.constraint(equalTo:orb.bottomAnchor),
             scroll.leadingAnchor.constraint(equalTo: content.leadingAnchor),
             scroll.trailingAnchor.constraint(equalTo: content.trailingAnchor),
             scroll.bottomAnchor.constraint(equalTo: bottom.topAnchor, constant: -10),
@@ -87,6 +96,7 @@ final class ChatWindowController: NSWindowController {
 
     func setStatus(_ text: String) {
         statusLabel.stringValue = text
+        orb.update(text)
     }
 
     func focusInput() {
@@ -103,7 +113,7 @@ final class ChatWindowController: NSWindowController {
         guard let storage = transcript.textStorage else { return }
         storage.append(NSAttributedString(string: speaker + "\n", attributes: [
             .font: NSFont.boldSystemFont(ofSize: 11),
-            .foregroundColor: NSColor.secondaryLabelColor,
+            .foregroundColor: speaker == "ATLAS" ? NSColor(calibratedRed:0.78,green:0.98,blue:0.48,alpha:1) : NSColor.secondaryLabelColor,
         ]))
         storage.append(NSAttributedString(string: text + "\n\n", attributes: [
             .font: NSFont.systemFont(ofSize: 14),
@@ -125,8 +135,8 @@ final class ChatWindowController: NSWindowController {
 
     private func setWaiting(_ waiting: Bool) {
         input.isEnabled = !waiting
-        sendButton.isEnabled = !waiting
-        statusLabel.stringValue = waiting ? "Düşünüyorum…" : "Hazır"
+        sendButton.title = waiting ? "Durdur" : "Gönder"
+        setStatus(waiting ? "Düşünüyorum…" : "Hazır")
         if !waiting { focusInput() }
     }
 
@@ -136,7 +146,7 @@ final class ChatWindowController: NSWindowController {
             onNeedSettings?()
             return
         }
-        guard !conversation.isWaiting else { return }
+        guard !conversation.isWaiting else { conversation.cancelPending(); return }
 
         switch Conversation.check(input.stringValue) {
         case .ignore:
@@ -156,7 +166,7 @@ final class ChatWindowController: NSWindowController {
                 do {
                     let reply = try await conversation.send(text)
                     if !reply.isEmpty { self.append("ATLAS", reply) }
-                } catch let error as AtlasError {
+                } catch is CancellationError { self.append("BİLGİ","İşlem durduruldu.") } catch let error as AtlasError {
                     self.showInfo(error.turkishMessage, link: error.helpLink)
                 } catch {
                     self.showInfo(AtlasError.unexpected(status: -1).turkishMessage, link: nil)

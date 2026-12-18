@@ -22,6 +22,11 @@ public final class Conversation {
 
     private var digest = ""
     private var revision = 0
+    private var pending: Task<(String, [String]), Error>?
+    public func cancelPending() {
+        revision += 1
+        pending?.cancel()
+    }
     private let client: ClaudeClient
     private let userName: String?
     private let tools: ToolExecutor?
@@ -62,7 +67,10 @@ public final class Conversation {
         let reply: String
         var actions: [String] = []
         if let tools {
-            (reply, actions) = try await runWithTools(window, system: system, maxTokens: maxTokens, executor: tools)
+            let request = Task { try await self.runWithTools(window, system: system, maxTokens: maxTokens, executor: tools) }
+            pending = request
+            defer { pending = nil }
+            (reply, actions) = try await request.value
         } else {
             reply = try await client.send(system: system, messages: window, maxTokens: maxTokens).text
         }
@@ -116,6 +124,7 @@ public final class Conversation {
                     onToolUse?("web_search",list)
                 }
                 if let lastError { return (lastError, actions) }
+                if let verified = outcomes.last, verified.hasPrefix("Çalıyor: ") || verified == "Duraklatıldı." { return (verified,actions) }
                 // A final turn can come back empty after tools ran; fall back to what was already said or done.
                 for candidate in [turn.text, earlierText.joined(separator: " "), outcomes.joined(separator: " ")] {
                     let trimmed = candidate.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -170,6 +179,7 @@ public final class Conversation {
     }
 
     public func reset() {
+        pending?.cancel()
         revision += 1
         digest = ""
         history.removeAll()

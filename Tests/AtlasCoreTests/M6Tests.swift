@@ -32,3 +32,28 @@ final class M6Tests: XCTestCase {
         XCTAssertTrue(p.favorites.isEmpty)
     }
 }
+
+@MainActor
+final class M6LoopTests: XCTestCase {
+    func testFakeActionAndSources() async throws {
+        let fake = FakeTransport([(200,endResponse("[İşlem: muzik → durdu] Durdurdum.")),
+                                  (200,endResponse("Hava 12 derece."))])
+        let c = Conversation(client:ClaudeClient(apiKey:"k",transport:fake),userName:nil,tools:FakeExecutor())
+        let pause = try await c.send("Durdur")
+        XCTAssertFalse(pause.contains("Durdurdum"))
+        let weather = try await c.send("Hava nasıl?")
+        XCTAssertFalse(weather.contains("12"))
+    }
+
+    func testImageUsedOnlyInTurn() async throws {
+        let fake = FakeTransport([(200,toolUseResponse([("a","ekran")])), (200,endResponse("Gördüm."))])
+        let executor = FakeExecutor()
+        executor.outcome = .ok("özel-pencere")
+        executor.outcome.jpeg = Data([1,2,3])
+        let c = Conversation(client:ClaudeClient(apiKey:"k",transport:fake),userName:nil,tools:executor)
+        _ = try await c.send("Ekrana bak")
+        let body = try XCTUnwrap(fake.requests.last?.httpBody)
+        XCTAssertTrue(String(decoding:body,as:UTF8.self).contains("AQID"))
+        XCTAssertFalse(c.history.contains { $0.text.contains("özel-pencere") || $0.text.contains("AQID") })
+    }
+}

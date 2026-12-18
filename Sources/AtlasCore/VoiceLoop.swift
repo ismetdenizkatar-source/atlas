@@ -107,6 +107,10 @@ public final class VoiceLoop {
                 utterance = heard
             }
 
+            if utterance == "[ses belirsiz]" {
+                await say("Net duyamadım, tekrar eder misin?")
+                continue
+            }
             if WakeWord.isEnd(utterance) {
                 await say(Self.goodbye)
                 break
