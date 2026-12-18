@@ -122,7 +122,11 @@ public final class VoiceLoop {
                 if cancelled { break }
                 onEvent(.replied(reply))
                 await say(SpeechText.forSpeech(reply))
+            } catch is CancellationError {
+                if !cancelled { onEvent(.info("İşlem durduruldu.")) }
+                continue
             } catch {
+                if cancelled { break }
                 let atlasError = (error as? AtlasError) ?? .unexpected(status: -1)
                 onEvent(.info(atlasError.turkishMessage))
                 await say(atlasError.turkishMessage)

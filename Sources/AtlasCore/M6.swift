@@ -64,6 +64,7 @@ public enum M6 {
 public protocol SessionContext: AnyObject {
     var context: String { get }
     func beginTurn()
+    func endTurn()
 }
 
 public final class Preferences {
@@ -85,4 +86,19 @@ public final class Preferences {
         defaults.set(Array(tracks.prefix(16)), forKey:"atlas.tracks")
     }
     public func clearMusic() { defaults.removeObject(forKey:"atlas.tracks") }
+}
+
+extension M6 {
+    public static func mediaCommand(_ input: String, recent: Bool) -> String? {
+        var command = input
+        if case .command(let rest) = WakeWord.parse(input) { command = rest }
+        switch WakeWord.fold(command) {
+        case "müziği durdur","şarkıyı durdur","müzik kapat","müziği kapat","şarkıyı duraklat": return "duraklat"
+        case "durdur","duraklat": return recent ? "duraklat" : nil
+        case "devam et","devam","devam ettir": return recent ? "cal" : nil
+        case "şarkıyı baştan başlat","şarkı baştan başlat": return "bastan"
+        case "baştan başlat": return recent ? "bastan" : nil
+        default: return nil
+        }
+    }
 }

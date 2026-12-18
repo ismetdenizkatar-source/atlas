@@ -11,6 +11,9 @@ final class M6Tests: XCTestCase {
         }
     }
     func testMusic() {
+        XCTAssertEqual(M6.mediaCommand("Atlas, durdur.",recent:true),"duraklat")
+        XCTAssertNil(M6.mediaCommand("Durdur",recent:false))
+        XCTAssertNil(M6.mediaCommand("Tuyo",recent:true))
         XCTAssertTrue(M6.tracksMatch("Judgment Day Stealth","Judgement Day — Stealth"))
         XCTAssertFalse(M6.tracksMatch("Tuyo","Hurt — Johnny Cash"))
         XCTAssertEqual(M6.playlist("Taç emojisi"),"👑")

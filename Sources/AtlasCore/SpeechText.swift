@@ -1,4 +1,7 @@
 import Foundation
+#if canImport(NaturalLanguage)
+import NaturalLanguage
+#endif
 
 /// Turns a written reply into something pleasant to hear, and cuts it into speakable pieces.
 public enum SpeechText {
@@ -78,8 +81,13 @@ extension SpeechText {
     public static func englishTitle(_ line:String) -> String? {
         guard line.hasPrefix("Çalıyor: ") else { return nil }
         let title = String(line.dropFirst(9))
-        guard title.range(of:"[çğıöşüÇĞİÖŞÜ]", options:.regularExpression) == nil,
-              title.range(of:#"(?i)\b(the|my|you|red|love|is|day|hand|right|johnny|radiohead|hurt|creep|lovesong|weapon)\b"#,options:.regularExpression) != nil else { return nil }
-        return title
+        #if canImport(NaturalLanguage)
+        let detector = NLLanguageRecognizer()
+        detector.languageConstraints = [.turkish,.english,.spanish,.french,.german,.russian]
+        detector.processString(title)
+        return detector.dominantLanguage == .english ? title : nil
+        #else
+        return nil
+        #endif
     }
 }

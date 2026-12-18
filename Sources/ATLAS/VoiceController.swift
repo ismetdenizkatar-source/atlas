@@ -157,15 +157,17 @@ final class VoiceController {
     }
 
     private func handle(_ event: VoiceEvent) {
-        if speaking {
-            whisperListener.interrupt = nil
-            speaking = false
-        }
+        whisperListener.interrupt = nil
+        speaking = false
         switch event {
 
         case .listening: chat.setStatus("Dinliyorum…")
         case .heard(let text): chat.append("SEN", text)
-        case .thinking: chat.setStatus("Düşünüyorum…")
+        case .thinking:
+            chat.setStatus("Düşünüyorum…")
+            if listener === whisperListener {
+                whisperListener.interrupt = { [weak self] in self?.conversation()?.cancelPending() }
+            }
         case .replied(let reply): chat.append("ATLAS", reply)
         case .speaking:
             speaking = true
