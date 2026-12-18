@@ -116,3 +116,14 @@ final class WhisperIOTests: XCTestCase {
         XCTAssertNotNil(music?["input_schema"]?["properties"]?["playlist"])
     }
 }
+
+final class ListeningRegressionTests: XCTestCase {
+    func testRejectsRepeatedAudioWithoutDeletingRealUtterances() {
+        XCTAssertNil(TranscriptFilter.clean("Yüzü, " + String(repeating:"yüzü, ",count:65)))
+        XCTAssertNil(TranscriptFilter.clean("Atlas, müzik aç. " + String(repeating:"bir iki! ",count:7)))
+        XCTAssertNotNil(TranscriptFilter.clean("Evet. Evet. Evet."))
+        XCTAssertNotNil(TranscriptFilter.clean("Ben yüzü demedim."))
+        XCTAssertNotNil(TranscriptFilter.clean("Yüzü"))
+        XCTAssertEqual(M6.mediaCommand("Benim müzik açar mısın?", recent:false),"cal")
+    }
+}

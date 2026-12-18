@@ -136,3 +136,13 @@ final class VoiceLoopTests: XCTestCase {
         XCTAssertFalse(loop.isRunning)
     }
 }
+
+extension VoiceLoopTests {
+    func testSecondWakeStaysLocal() async {
+        let speaker = FakeSpeaker()
+        let loop = makeLoop(FakeListener(["atlas", "nasılsın", nil]), speaker)
+        await loop.runConversation(firstCommand:nil)
+        XCTAssertEqual(asked, ["nasılsın"])
+        XCTAssertEqual(speaker.spoken.first, "Efendim?")
+    }
+}

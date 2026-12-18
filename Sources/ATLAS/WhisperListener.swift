@@ -50,7 +50,7 @@ final class WhisperServer {
     func transcribe(_ wav: Data) async -> String? {
         guard let result = try? await session.data(for: WhisperRequest.transcribe(wav: wav, port: WhisperRequest.port)),
               (result.1 as? HTTPURLResponse)?.statusCode == 200 else { return nil }
-        guard let text = WhisperRequest.parse(result.0), !text.isEmpty else { return nil }
+        guard let raw = WhisperRequest.parse(result.0), let text = TranscriptFilter.clean(raw) else { return nil }
         let score = (try? JSONDecoder().decode(JSONValue.self,from:result.0))?["avg_logprob"]?.doubleValue
         if let score, score < -1.0 { return "[ses belirsiz]" }
         return text
@@ -72,6 +72,7 @@ final class WhisperServer {
 @MainActor
 final class WhisperListener: Listener {
     static let sampleRate = 16_000.0
+    var onRejected: (() -> Void)?
     var onTranscribing: (() -> Void)?
 
     var onLevel: ((Double) -> Void)?
@@ -106,7 +107,10 @@ final class WhisperListener: Listener {
             guard remaining > 0, let audio = await capture(timeout: remaining) else { return nil }
             onTranscribing?()
             let wav = WAVEncoder.pcm16(samples: audio, sampleRate: Int(Self.sampleRate))
-            if let text = await server.transcribe(wav), current == generation, let clean = TranscriptFilter.clean(text) { return clean }
+            let decoded = await server.transcribe(wav)
+            guard current == generation else { return nil }
+            if let decoded { return decoded }
+            onRejected?()
         }
         return nil
     }

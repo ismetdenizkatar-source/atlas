@@ -35,6 +35,7 @@ final class VoiceController {
         chat.orb.output = { [weak speaker] in speaker?.level ?? 0 }
         speaker.onFallback = { [weak chat] message in chat?.append("BİLGİ", message) }
         appleListener.onPartial = { [weak chat] text in chat?.setStatus("Dinliyorum: \(text)") }
+        whisperListener.onRejected = { [weak chat] in chat?.setStatus("Dinliyorum…") }
         whisperListener.onTranscribing = { [weak chat] in chat?.setStatus("Anlıyorum…") }
     }
 
@@ -149,7 +150,9 @@ final class VoiceController {
             speaker: speaker,
             respond: { [weak self] text in
                 guard let conversation = self?.conversation() else { throw AtlasError.missingKey }
-                return try await conversation.send(text, spoken: true)
+                let engine = self?.listener === self?.whisperListener ? "Yerel Whisper" : "Apple Speech"
+                let mode = self?.listeningMode == true ? "açık" : "tek konuşma"
+                return try await conversation.send(text, spoken: true, voiceStatus: engine + ", dinleme modu " + mode)
             },
             onEvent: { [weak self] event in self?.handle(event) })
         self.loop = loop

@@ -30,6 +30,20 @@ public enum TranscriptFilter {
         guard trimmed.unicodeScalars.contains(where: { CharacterSet.letters.contains($0) }) else { return nil }
         let folded = trimmed.lowercased(with: Locale(identifier: "tr_TR"))
         if hallucinations.contains(where: { folded.contains($0) }) { return nil }
+        // Repetition is a decoder failure, not a command. Never salvage a command
+        // prefix from a suspect transcript. Keep short emphatic repetitions.
+        let tokens = folded.split { !$0.isLetter && !$0.isNumber }
+        if tokens.count >= 5 {
+            for width in 1...min(6, tokens.count / 4) {
+                let required = width == 1 ? 5 : 4
+                let length = width * required
+                guard tokens.count >= length else { continue }
+                for start in 0...(tokens.count - length) {
+                    let head = tokens[start..<(start + length - width)]
+                    if head.elementsEqual(tokens[(start + width)..<(start + length)]) { return nil }
+                }
+            }
+        }
         return trimmed
     }
 }
@@ -45,7 +59,7 @@ public struct VoiceActivity {
     private var spoken: Double = 0
 
     let startAfter: Double = 0.1
-    let endAfterSilence: Double = 0.8
+    let endAfterSilence: Double = 0.55
     let maxUtterance: Double = 15
 
     public init() {}

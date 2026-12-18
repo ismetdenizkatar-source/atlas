@@ -107,6 +107,10 @@ public final class VoiceLoop {
                 utterance = heard
             }
 
+            if case .wakeOnly = WakeWord.parse(utterance) {
+                await say(Self.efendim)
+                continue
+            }
             if utterance == "[ses belirsiz]" {
                 await say("Net duyamadım, tekrar eder misin?")
                 continue

@@ -93,6 +93,7 @@ extension M6 {
         var command = input
         if case .command(let rest) = WakeWord.parse(input) { command = rest }
         switch WakeWord.fold(command) {
+        case "müzik aç","müziği aç","müzik açar mısın","bana müzik açar mısın","benim müzik açar mısın","müziği devam ettir": return "cal"
         case "müziği durdur","şarkıyı durdur","müzik kapat","müziği kapat","şarkıyı duraklat": return "duraklat"
         case "durdur","duraklat": return recent ? "duraklat" : nil
         case "devam et","devam","devam ettir": return recent ? "cal" : nil
