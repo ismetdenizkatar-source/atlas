@@ -19,7 +19,24 @@ public struct ClaudeReply: Equatable {
     }
 }
 
-/// Minimal Claude Messages API client (text only, no streaming yet).
+public struct ToolUse: Equatable {
+    public let id: String
+    public let name: String
+    public let input: JSONValue
+    public init(id: String, name: String, input: JSONValue) { self.id = id; self.name = name; self.input = input }
+}
+
+/// One assistant response with its raw content blocks (sent back unchanged within a turn).
+public struct AssistantTurn: Equatable {
+    public let content: [JSONValue]
+    public let text: String
+    public let toolUses: [ToolUse]
+    public let stopReason: String
+    public let inputTokens: Int
+    public let outputTokens: Int
+}
+
+/// Claude Messages API client (no streaming yet).
 public final class ClaudeClient {
     static let base = URL(string: "https://api.anthropic.com/v1/")!
 
@@ -49,6 +66,39 @@ public final class ClaudeClient {
         let text = decoded.content.filter { $0.type == "text" }.compactMap(\.text).joined()
         guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { throw AtlasError.emptyReply }
         return ClaudeReply(text: text, inputTokens: decoded.usage?.input_tokens ?? 0, outputTokens: decoded.usage?.output_tokens ?? 0)
+    }
+
+    /// Tool-use request with raw content blocks. `model` nil uses the client's default.
+    public func complete(system: String, messages: [JSONValue], tools: [JSONValue], toolChoiceNone: Bool = false,
+                         model: String? = nil, maxTokens: Int) async throws -> AssistantTurn {
+        var request = makeRequest(path: "messages", method: "POST")
+        var body: [String: JSONValue] = [
+            "model": .string(model ?? self.model),
+            "max_tokens": .number(Double(maxTokens)),
+            "system": .string(system),
+            "messages": .array(messages),
+        ]
+        if !tools.isEmpty {
+            body["tools"] = .array(tools)
+            if toolChoiceNone { body["tool_choice"] = ["type": "none"] }
+        }
+        request.httpBody = try JSONEncoder().encode(JSONValue.object(body))
+        let data = try await perform(request)
+
+        guard let root = try? JSONDecoder().decode(JSONValue.self, from: data),
+              let content = root["content"]?.arrayValue else { throw AtlasError.emptyReply }
+        let text = content.filter { $0["type"]?.stringValue == "text" }.compactMap { $0["text"]?.stringValue }.joined()
+        let toolUses: [ToolUse] = content.compactMap { block in
+            guard block["type"]?.stringValue == "tool_use",
+                  let id = block["id"]?.stringValue,
+                  let name = block["name"]?.stringValue else { return nil }
+            return ToolUse(id: id, name: name, input: block["input"] ?? [:])
+        }
+        return AssistantTurn(
+            content: content, text: text, toolUses: toolUses,
+            stopReason: root["stop_reason"]?.stringValue ?? "",
+            inputTokens: Int(root["usage"]?["input_tokens"]?.doubleValue ?? 0),
+            outputTokens: Int(root["usage"]?["output_tokens"]?.doubleValue ?? 0))
     }
 
     /// Checks the key with a free model lookup (no tokens are spent).

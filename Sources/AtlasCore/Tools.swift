@@ -1,0 +1,77 @@
+import Foundation
+
+public struct ToolOutcome: Equatable {
+    public let text: String
+    public let isError: Bool
+    public init(text: String, isError: Bool) { self.text = text; self.isError = isError }
+    public static func ok(_ text: String) -> ToolOutcome { ToolOutcome(text: text, isError: false) }
+    public static func error(_ text: String) -> ToolOutcome { ToolOutcome(text: text, isError: true) }
+}
+
+/// Does the actual work for a client tool on the Mac (or a fake in tests).
+@MainActor
+public protocol ToolExecutor: AnyObject {
+    func run(_ name: String, input: JSONValue) async -> ToolOutcome
+}
+
+/// The tools ATLAS offers Claude.
+public enum ToolCatalog {
+    public static let expertTool = "uzmana_sor"
+    public static let names = [
+        "uygulama_ac", "muzik", "ses_duzeyi", "zamanlayici_kur", "zamanlayici_durum", "zamanlayici_iptal",
+        "not_al", "notlarda_ara", "dosya_bul", "dosya_goster", expertTool,
+    ]
+
+    public static func definitions(timeZone: TimeZone, includeExpert: Bool) -> [JSONValue] {
+        var tools: [JSONValue] = [
+            tool("uygulama_ac", "Mac'te bir uygulamayı adıyla açar (örneğin Safari, Takvim, Spotify, Unity).",
+                 ["ad": prop("string", "Uygulamanın adı")], required: ["ad"]),
+            tool("muzik", "Spotify ya da Müzik uygulamasını yönetir: çal, duraklat, sonraki, önceki ya da şu an çalanı söyle.",
+                 ["islem": ["type": "string", "enum": ["cal", "duraklat", "sonraki", "onceki", "calan"], "description": "Yapılacak işlem"]],
+                 required: ["islem"]),
+            tool("ses_duzeyi", "Mac'in ses seviyesini yüzde olarak ayarlar (0 sessiz, 100 en yüksek).",
+                 ["yuzde": ["type": "integer", "minimum": 0, "maximum": 100]], required: ["yuzde"]),
+            tool("zamanlayici_kur", "Odak ya da mola için zamanlayıcı başlatır. Süre dolunca ATLAS sesli haber verir. Aynı anda tek zamanlayıcı olur.",
+                 ["dakika": ["type": "integer", "minimum": 1, "maximum": 240], "etiket": prop("string", "İsteğe bağlı kısa ad, örneğin odak")],
+                 required: ["dakika"]),
+            tool("zamanlayici_durum", "Çalışan zamanlayıcıda kaç dakika kaldığını söyler.", [:], required: []),
+            tool("zamanlayici_iptal", "Çalışan zamanlayıcıyı iptal eder.", [:], required: []),
+            tool("not_al", "Kullanıcının söylediği notu ATLAS'ın not defterine kaydeder.",
+                 ["metin": prop("string", "Kaydedilecek not")], required: ["metin"]),
+            tool("notlarda_ara", "ATLAS'ın notlarında arar; sorgu boşsa en son 10 notu getirir.",
+                 ["sorgu": prop("string", "Aranacak kelime (isteğe bağlı)")], required: []),
+            tool("dosya_bul", "Kullanıcının ev klasöründe adına göre dosya arar, en yeni 10 sonucu getirir.",
+                 ["sorgu": prop("string", "Dosya adında geçen kelime")], required: ["sorgu"]),
+            tool("dosya_goster", "Bir dosyayı Finder'da gösterir ya da (ac true ise ve güvenliyse) açar. Programlar ve betikler asla çalıştırılmaz, sadece gösterilir.",
+                 ["yol": prop("string", "dosya_bul'un verdiği yol"), "ac": prop("boolean", "Dosya açılsın mı")], required: ["yol"]),
+        ]
+        if includeExpert {
+            tools.append(tool(expertTool,
+                              "Zor akıl yürütme, uzun yazı ya da kod incelemesi gereken durumlarda daha güçlü modele geçer. Basit işler için kullanma.",
+                              ["neden": prop("string", "Neden uzman gerektiği")], required: []))
+        }
+        tools.append([
+            "type": "web_search_20250305",
+            "name": "web_search",
+            "max_uses": 3,
+            "user_location": ["type": "approximate", "country": "TR", "timezone": .string(timeZone.identifier)],
+        ])
+        return tools
+    }
+
+    private static func prop(_ type: String, _ description: String) -> JSONValue {
+        ["type": .string(type), "description": .string(description)]
+    }
+
+    private static func tool(_ name: String, _ description: String, _ properties: [String: JSONValue], required: [String]) -> JSONValue {
+        [
+            "name": .string(name),
+            "description": .string(description),
+            "input_schema": [
+                "type": "object",
+                "properties": .object(properties),
+                "required": .array(required.map { .string($0) }),
+            ],
+        ]
+    }
+}
