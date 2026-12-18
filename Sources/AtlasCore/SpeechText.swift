@@ -36,7 +36,8 @@ public enum SpeechText {
             let piece = sentence.isEmpty ? String(word) : sentence + " " + word
             if result.count + piece.count + (result.isEmpty ? 0 : 1) > 160 {
                 if !result.isEmpty { return result }
-                return sentence.isEmpty ? "Yanıtı ekrana yazdım." : sentence + "…"
+                guard !sentence.isEmpty else { return "Yanıtı ekrana yazdım." }
+                return sentence.count == 160 ? sentence : sentence + "…"
             }
             sentence = piece
             if let last = word.last, ".!?…".contains(last) {
