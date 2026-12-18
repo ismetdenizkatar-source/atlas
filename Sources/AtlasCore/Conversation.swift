@@ -5,11 +5,11 @@ import Foundation
 public final class Conversation {
     public enum InputCheck: Equatable { case ok(String), ignore, looksLikeKey, tooLong }
 
-    public static let maxCharacters = 12_000
-    public static let historyMessages = 20 // 10 user/assistant pairs
-    public static let maxTokens = 1500
-    public static let looksLikeKeyMessage = "API anahtarını sohbete yazma. Ayarlar'a yapıştır."
-    public static let tooLongMessage = "Mesaj çok uzun. Daha kısa parçalar hâlinde gönder."
+    public nonisolated static let maxCharacters = 12_000
+    public nonisolated static let historyMessages = 20 // 10 user/assistant pairs
+    public nonisolated static let maxTokens = 1500
+    public nonisolated static let looksLikeKeyMessage = "API anahtarını sohbete yazma. Ayarlar'a yapıştır."
+    public nonisolated static let tooLongMessage = "Mesaj çok uzun. Daha kısa parçalar hâlinde gönder."
 
     public private(set) var history: [ChatMessage] = []
     public private(set) var isWaiting = false

@@ -1,25 +1,106 @@
 import AppKit
 import AtlasCore
 
+@MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
     private var statusItem: NSStatusItem!
+    private let settings = Settings(defaults: .standard, secrets: KeychainSecretStore())
+    private lazy var chat = ChatWindowController()
+    private lazy var settingsWindow = SettingsWindowController(settings: settings)
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        buildMainMenu()
+        buildStatusItem()
+
+        settingsWindow.onChange = { [weak self] in self?.rebuildConversation() }
+        settingsWindow.onConnected = { [weak self] in self?.openChat() }
+        chat.onNeedSettings = { [weak self] in self?.openSettings() }
+
+        rebuildConversation()
+        if settings.hasKey { openChat() } else { openSettings() }
+    }
+
+    private func rebuildConversation() {
+        let hadConversation = chat.conversation != nil
+        if let key = settings.apiKey, !key.isEmpty {
+            chat.conversation = Conversation(
+                client: ClaudeClient(apiKey: key, transport: URLSessionTransport()),
+                userName: settings.userName)
+        } else {
+            chat.conversation = nil
+        }
+        if hadConversation {
+            chat.newConversation()
+            chat.append("BİLGİ", "Ayarlar güncellendi, yeni bir sohbet başladı.")
+        }
+    }
+
+    private func buildStatusItem() {
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         statusItem.button?.title = "ATLAS"
 
         let menu = NSMenu()
-        let open = NSMenuItem(title: "ATLAS'ı Aç", action: #selector(openChat), keyEquivalent: "")
-        let settings = NSMenuItem(title: "Ayarlar…", action: #selector(openSettings), keyEquivalent: ",")
-        open.target = self
-        settings.target = self
-        menu.addItem(open)
-        menu.addItem(settings)
+        menu.addItem(item("ATLAS'ı Aç", #selector(openChat), ""))
+        menu.addItem(item("Yeni Sohbet", #selector(newChat), ""))
+        menu.addItem(item("Ayarlar…", #selector(openSettings), ","))
         menu.addItem(.separator())
         menu.addItem(NSMenuItem(title: "ATLAS'tan Çık", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q"))
         statusItem.menu = menu
     }
 
-    @objc func openChat() {}
-    @objc func openSettings() {}
+    /// Accessory apps still need an Edit menu, or ⌘C / ⌘V / ⌘A do nothing in text fields.
+    private func buildMainMenu() {
+        let main = NSMenu()
+
+        let appMenu = NSMenu(title: "ATLAS")
+        appMenu.addItem(item("Ayarlar…", #selector(openSettings), ","))
+        appMenu.addItem(.separator())
+        appMenu.addItem(NSMenuItem(title: "ATLAS'tan Çık", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q"))
+
+        let chatMenu = NSMenu(title: "Sohbet")
+        chatMenu.addItem(item("Yeni Sohbet", #selector(newChat), "n"))
+
+        let edit = NSMenu(title: "Düzen")
+        edit.addItem(NSMenuItem(title: "Geri Al", action: Selector(("undo:")), keyEquivalent: "z"))
+        let redo = NSMenuItem(title: "Yinele", action: Selector(("redo:")), keyEquivalent: "z")
+        redo.keyEquivalentModifierMask = [.command, .shift]
+        edit.addItem(redo)
+        edit.addItem(.separator())
+        edit.addItem(NSMenuItem(title: "Kes", action: #selector(NSText.cut(_:)), keyEquivalent: "x"))
+        edit.addItem(NSMenuItem(title: "Kopyala", action: #selector(NSText.copy(_:)), keyEquivalent: "c"))
+        edit.addItem(NSMenuItem(title: "Yapıştır", action: #selector(NSText.paste(_:)), keyEquivalent: "v"))
+        edit.addItem(NSMenuItem(title: "Tümünü Seç", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a"))
+
+        for submenu in [appMenu, chatMenu, edit] {
+            let holder = NSMenuItem()
+            holder.submenu = submenu
+            main.addItem(holder)
+        }
+        NSApp.mainMenu = main
+    }
+
+    private func item(_ title: String, _ action: Selector, _ key: String) -> NSMenuItem {
+        let menuItem = NSMenuItem(title: title, action: action, keyEquivalent: key)
+        menuItem.target = self
+        return menuItem
+    }
+
+    @objc func openChat() {
+        NSApp.activate(ignoringOtherApps: true)
+        chat.showWindow(nil)
+        chat.window?.makeKeyAndOrderFront(nil)
+        chat.focusInput()
+    }
+
+    @objc func newChat() {
+        chat.newConversation()
+        openChat()
+    }
+
+    @objc func openSettings() {
+        NSApp.activate(ignoringOtherApps: true)
+        settingsWindow.refresh()
+        settingsWindow.showWindow(nil)
+        settingsWindow.window?.makeKeyAndOrderFront(nil)
+    }
 }
