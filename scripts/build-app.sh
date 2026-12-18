@@ -1,0 +1,18 @@
+#!/usr/bin/env bash
+# Builds build/ATLAS.app (arm64, ad hoc signed) and build/ATLAS.zip. Run on macOS.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+swift build -c release --arch arm64
+bin="$(swift build -c release --arch arm64 --show-bin-path)/ATLAS"
+
+app="build/ATLAS.app"
+rm -rf build
+mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
+cp "$bin" "$app/Contents/MacOS/ATLAS"
+cp Resources/Info.plist "$app/Contents/Info.plist"
+
+codesign --force --sign - --identifier com.bruperlabs.atlas "$app"
+codesign --verify --strict --verbose=2 "$app"
+ditto -c -k --keepParent "$app" build/ATLAS.zip
+echo "Built $app"

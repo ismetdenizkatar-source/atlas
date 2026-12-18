@@ -1,0 +1,33 @@
+name: build
+
+on:
+  push:
+    paths-ignore: ["docs/**", "README.md"]
+  workflow_dispatch:
+
+jobs:
+  core-tests:
+    runs-on: ubuntu-latest
+    container: swift:6.0
+    steps:
+      - uses: actions/checkout@v4
+      - run: swift --version
+      - run: swift test 2>&1 | tee core-tests.log
+        shell: bash
+        env:
+          LANG: C.UTF-8
+
+  app:
+    needs: core-tests
+    if: github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[mac]')
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: swift --version
+      - run: swift test
+      - run: scripts/build-app.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ATLAS
+          path: build/ATLAS.zip
+          retention-days: 14
