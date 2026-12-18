@@ -103,3 +103,13 @@ final class PersonaSpokenTests: XCTestCase {
         XCTAssertEqual(bodies[1]["max_tokens"] as? Int, 1500)
     }
 }
+
+final class PersonaSelfKnowledgeTests: XCTestCase {
+    func testPersonaKnowsItsOwnSettings() {
+        let prompt = Persona.systemPrompt(userName: "Deniz", now: Date(), timeZone: .current)
+        for needle in ["⌥Space", "Dinleme Modu", "Ayarlar", "Sesi Kur", "Hız", "kullanıcının kendi stüdyosu"] {
+            XCTAssertTrue(prompt.contains(needle), needle)
+        }
+        XCTAssertFalse(prompt.contains("destek"))
+    }
+}
