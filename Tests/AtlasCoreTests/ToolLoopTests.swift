@@ -130,7 +130,21 @@ final class ToolLoopTests: XCTestCase {
     func testHistoryKeepsOnlyText() async throws {
         let (conversation, _) = make([toolUseResponse([("tu_1", "not_al")]), endResponse("Not aldım.")])
         _ = try await conversation.send("not al")
-        XCTAssertEqual(conversation.history, [ChatMessage(role: .user, text: "not al"), ChatMessage(role: .assistant, text: "Not aldım.")])
+        XCTAssertEqual(conversation.history.count, 2)
+        XCTAssertEqual(conversation.history[0], ChatMessage(role: .user, text: "not al"))
+        XCTAssertTrue(conversation.history[1].text.hasSuffix("Not aldım."))
+    }
+
+    func testHistoryRecordsToolActions() async throws {
+        let executor = FakeExecutor()
+        executor.outcome = .ok("Müzik çalmaya başladı.")
+        let (conversation, transport) = make([toolUseResponse([("tu_1", "muzik")]), endResponse("Çalıyor."), endResponse("Evet.")], executor: executor)
+        _ = try await conversation.send("müzik aç")
+        _ = try await conversation.send("açtın mı")
+        let messages = try XCTUnwrap(try bodyJSON(transport.requests.last)["messages"] as? [[String: Any]])
+        let previous = try XCTUnwrap(messages[1]["content"] as? String)
+        XCTAssertTrue(previous.contains("[İşlem: muzik → Müzik çalmaya başladı.]"), previous)
+        XCTAssertTrue(previous.hasSuffix("Çalıyor."))
     }
 
     func testOnToolUseReported() async throws {
@@ -141,5 +155,21 @@ final class ToolLoopTests: XCTestCase {
                                      reported: { name, text in reported.append("\(name): \(text)") })
         _ = try await conversation.send("not al")
         XCTAssertEqual(reported, ["not_al: Not kaydedildi."])
+    }
+
+    func testEmptyFinalAfterToolsFallsBackToEarlierText() async throws {
+        let executor = FakeExecutor()
+        executor.outcome = .ok("Not kaydedildi: süt al")
+        let (conversation, _) = make([toolUseResponse([("tu_1", "not_al")], text: "Hemen not alıyorum."), endResponse("")], executor: executor)
+        let reply = try await conversation.send("süt al diye not al")
+        XCTAssertEqual(reply, "Hemen not alıyorum.")
+    }
+
+    func testEmptyFinalAfterSilentToolsUsesOutcome() async throws {
+        let executor = FakeExecutor()
+        executor.outcome = .ok("Not kaydedildi: süt al")
+        let (conversation, _) = make([toolUseResponse([("tu_1", "not_al")]), endResponse("")], executor: executor)
+        let reply = try await conversation.send("süt al diye not al")
+        XCTAssertEqual(reply, "Not kaydedildi: süt al")
     }
 }

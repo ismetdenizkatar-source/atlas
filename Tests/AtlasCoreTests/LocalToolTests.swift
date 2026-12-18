@@ -96,3 +96,15 @@ final class LocalToolTests: XCTestCase {
         XCTAssertNil(ToolArgs.string(input, "yok"))
     }
 }
+
+final class MusicToolTests: XCTestCase {
+    func testMusicToolAcceptsQuery() {
+        let tools = ToolCatalog.definitions(timeZone: .current, includeExpert: false)
+        let music = tools.first { $0["name"]?.stringValue == "muzik" }
+        XCTAssertNotNil(music?["input_schema"]?["properties"]?["sorgu"])
+    }
+
+    func testAppleScriptEscaping() {
+        XCTAssertEqual(ToolArgs.appleScriptString(#"Don't "Stop" \ me"#), #""Don't \"Stop\" \\ me""#)
+    }
+}
