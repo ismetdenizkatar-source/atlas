@@ -89,10 +89,18 @@ public final class Preferences {
 }
 
 extension M6 {
+    static func singlePlayback(_ input: String) -> Bool {
+        let words = WakeWord.fold(input).split(separator: " ").map(String.init)
+        guard words.count <= 10, !words.contains(where: { ["ve","sonra","ardından","ama","ayrıca","açıp","çalıp"].contains($0) }) else { return false }
+        let command = words.joined(separator: " ")
+        return [" çal"," aç"," çalar mısın"," açar mısın"," başlat"," durdur"].contains { command.hasSuffix($0) }
+    }
+
     public static func mediaCommand(_ input: String, recent: Bool) -> String? {
         var command = input
         if case .command(let rest) = WakeWord.parse(input) { command = rest }
         switch WakeWord.fold(command) {
+        case "müzik aç","müziği aç","müzik açar mısın","bana müzik açar mısın","benim müzik açar mısın","müziği devam ettir": return "cal"
         case "müziği durdur","şarkıyı durdur","müzik kapat","müziği kapat","şarkıyı duraklat": return "duraklat"
         case "durdur","duraklat": return recent ? "duraklat" : nil
         case "devam et","devam","devam ettir": return recent ? "cal" : nil

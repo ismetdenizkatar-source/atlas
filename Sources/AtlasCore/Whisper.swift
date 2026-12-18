@@ -30,6 +30,20 @@ public enum TranscriptFilter {
         guard trimmed.unicodeScalars.contains(where: { CharacterSet.letters.contains($0) }) else { return nil }
         let folded = trimmed.lowercased(with: Locale(identifier: "tr_TR"))
         if hallucinations.contains(where: { folded.contains($0) }) { return nil }
+        // Repetition is a decoder failure, not a command. Never salvage a command
+        // prefix from a suspect transcript. Keep short emphatic repetitions.
+        let tokens = folded.split { !$0.isLetter && !$0.isNumber }
+        if tokens.count >= 5 {
+            for width in 1...min(6, tokens.count / 4) {
+                let required = width == 1 ? 5 : 4
+                let length = width * required
+                guard tokens.count >= length else { continue }
+                for start in 0...(tokens.count - length) {
+                    let head = tokens[start..<(start + length - width)]
+                    if head.elementsEqual(tokens[(start + width)..<(start + length)]) { return nil }
+                }
+            }
+        }
         return trimmed
     }
 }
@@ -45,7 +59,7 @@ public struct VoiceActivity {
     private var spoken: Double = 0
 
     let startAfter: Double = 0.1
-    let endAfterSilence: Double = 0.8
+    let endAfterSilence: Double = 0.55
     let maxUtterance: Double = 15
 
     public init() {}
@@ -129,5 +143,61 @@ extension PiperPaths {
 
     public func isWhisperInstalled(_ model: WhisperModel, fileExists: (String) -> Bool) -> Bool {
         fileExists(python.path) && fileExists(whisperMarker(model).path)
+    }
+}
+
+/// Bounded 16 kHz mono pre-roll. Transfer the onset once, even if playback
+/// takes a few callbacks to unwind. No additional Whisper calls during speech.
+public struct SpeechInterruption {
+    private var lead: [Float] = []
+    private var voiced = 0
+    public private(set) var pending = false
+
+    public init() {}
+
+    public mutating func resetMonitor() {
+        guard !pending else { return }
+        voiced = 0
+        lead.removeAll(keepingCapacity: true)
+    }
+
+    public mutating func push(_ samples: [Float], rms: Float, floor: Float, echoControl: Bool) -> Bool {
+        if pending {
+            lead.append(contentsOf: samples.prefix(max(0, 32_000 - lead.count)))
+            return false
+        }
+        lead.append(contentsOf: samples)
+        if lead.count > 6400 { lead.removeFirst(lead.count - 6400) }
+        let threshold = max(echoControl ? 0.018 : 0.04, floor * 3)
+        voiced = rms > threshold ? voiced + samples.count : 0
+        guard voiced >= (echoControl ? 2400 : 3520) else { return false }
+        pending = true
+        return true
+    }
+
+    public mutating func take() -> [Float] {
+        guard pending else { return [] }
+        defer { self = SpeechInterruption() }
+        return lead
+    }
+
+    public static func discard(_ input: String, playback: String) -> Bool {
+        let words = WakeWord.fold(input).split(separator: " ")
+        if ["dur","sus","bekle","atlas dur","atlas sus","atlas bekle","konuşmayı kes"].contains(words.joined(separator: " ")) { return true }
+        let output = WakeWord.fold(playback).split(separator: " ")
+        guard !output.isEmpty, !words.isEmpty else { return false }
+        if words == output { return true }
+        guard words.count >= 2 else { return false }
+        let spoken = Set(output)
+        return words.filter { spoken.contains($0) }.count * 5 >= words.count * 4
+    }
+}
+
+extension VoiceActivity {
+    public mutating func resumeSpeech() {
+        inSpeech = true
+        onset = 0
+        silence = 0
+        spoken = 0
     }
 }

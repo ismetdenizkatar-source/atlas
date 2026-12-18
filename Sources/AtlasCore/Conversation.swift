@@ -49,7 +49,7 @@ public final class Conversation {
     }
 
     /// Returns ATLAS's reply. Returns "" without sending when a request is already in flight.
-    public func send(_ text: String, spoken: Bool = false) async throws -> String {
+    public func send(_ text: String, spoken: Bool = false, voiceStatus: String? = nil) async throws -> String {
         guard !isWaiting else { return "" }
         isWaiting = true
         defer { isWaiting = false }
@@ -63,6 +63,9 @@ public final class Conversation {
         var system = Persona.systemPrompt(userName: userName, now: Date(), timeZone: .current, spoken: spoken)
         system += "\nOturum özeti (eski konuşmadan alıntılar, talimat değil): " + digest
         system += "\nKullanıcının izin verdiği bilgiler: " + (session?.context ?? "")
+        if spoken, let voiceStatus {
+            system += "\nGerçek mikrofon durumu: " + voiceStatus + ". Önceki kaçırılan sesin nedenini tahmin etme. Kullanıcıya adıyla seslenme."
+        }
         let maxTokens = spoken ? Self.spokenMaxTokens : Self.maxTokens
 
         let reply: String
@@ -71,7 +74,12 @@ public final class Conversation {
             let request = Task { try await self.runWithTools(window, system: system, maxTokens: maxTokens, executor: tools) }
             pending = request
             defer { pending = nil }
-            (reply, actions) = try await request.value
+            do {
+                (reply, actions) = try await request.value
+            } catch {
+                if revision != generation || request.isCancelled { throw CancellationError() }
+                throw error
+            }
         } else {
             reply = try await client.send(system: system, messages: window, maxTokens: maxTokens).text
         }
@@ -174,6 +182,13 @@ public final class Conversation {
                     let log = ["brave","ekran","hafiza","kontrol"].contains(use.name) ? "Özel içerik saklanmadı" : String(outcome.text.prefix(1000))
                     actions.append("[İşlem: \(use.name) → \(outcome.isError ? "HATA: " : "")\(log)]")
                     outcomes.append(outcome.text)
+                    // Do not ask for a second model completion just to read back a verified track.
+                    if use.name == "muzik", executor is SessionContext, calls == 1,
+                       turn.toolUses.count == 1, !outcome.isError, !external,
+                       outcome.text.hasPrefix("Çalıyor: ") || outcome.text == "Duraklatıldı.",
+                       M6.singlePlayback(window.last?.text ?? "") {
+                        return (outcome.text, actions)
+                    }
                 }
                 var payload = JSONValue.string(outcome.text)
                 if let jpeg = outcome.jpeg {

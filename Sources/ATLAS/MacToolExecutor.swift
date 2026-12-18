@@ -121,10 +121,25 @@ final class MacToolExecutor: ToolExecutor, SessionContext {
             if let query = ToolArgs.string(input, "sorgu") {
                 return await playQuery(query, app: app, shown: shown, nowPlaying: nowPlaying)
             }
-            // "play" does nothing when nothing is queued, so fall back to a random library song and verify.
-            let fallback = usesSpotify ? "" : "if player state is not playing then\ntry\nplay (some track of library playlist 1)\nend try\ndelay 1\nend if\n"
-            let script = "tell application \"\(app)\"\nplay\ndelay 1\n\(fallback)\(nowPlaying)\nend tell"
-            switch appleScript(script, app: shown) {
+            // Poll only while the player is still starting. Keep the main actor
+            // available to microphone callbacks and cancellation between probes.
+            func startAndVerify(_ command: String) async -> ScriptResult {
+                let start = "tell application \"\(app)\"\n\(command)\nend tell"
+                if case .failure(let message) = appleScript(start, app: shown) { return .failure(message) }
+                let probe = "tell application \"\(app)\"\n\(nowPlaying)\nend tell"
+                for attempt in 0...10 {
+                    guard !Task.isCancelled, !cancelled else { return .failure("İşlem durduruldu.") }
+                    let result = appleScript(probe, app: shown)
+                    guard case .success("") = result, attempt < 10 else { return result }
+                    try? await Task.sleep(nanoseconds: 100_000_000)
+                }
+                return .success("")
+            }
+            var state = await startAndVerify("play")
+            if case .success("") = state, !usesSpotify, !Task.isCancelled, !cancelled {
+                state = await startAndVerify("try\nplay (some track of library playlist 1)\nend try")
+            }
+            switch state {
             case .success(let track) where !track.isEmpty: return .ok("Çalıyor: \(track)")
             case .success: return .error("\(shown) çalmaya başlamadı. Kütüphanende şarkı olmayabilir; \(shown) uygulamasında bir şarkı ya da liste seçip tekrar dene.")
             case .failure(let message): return .error(message)
@@ -137,7 +152,8 @@ final class MacToolExecutor: ToolExecutor, SessionContext {
         case "duraklat", "sonraki", "onceki":
             let command = ["duraklat": "pause", "sonraki": "next track", "onceki": "previous track"][action]!
             let check = action == "duraklat" ? "if player state is playing then return \"ACTIVE\"\nreturn \"PAUSED\"" : nowPlaying
-            let script = "tell application \"\(app)\"\n\(command)\ndelay 0.3\n\(check)\nend tell"
+            let wait = action == "duraklat" ? "if player state is not playing then return \"PAUSED\"\ndelay 0.3" : "delay 0.3"
+            let script = "tell application \"\(app)\"\n\(command)\n\(wait)\n\(check)\nend tell"
             switch appleScript(script, app: shown) {
             case .success(let track):
                 if action == "duraklat" {

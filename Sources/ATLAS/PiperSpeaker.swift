@@ -14,6 +14,8 @@ final class PiperSpeaker: NSObject, Speaker, AVAudioPlayerDelegate {
         return pow(10.0,Double(player.averagePower(forChannel:0))/35)
     }
 
+    var onSpeech: ((String) -> Void)?
+    private var next: Task<Data?, Never>?
     var onFallback: ((String) -> Void)?
 
     let paths: PiperPaths
@@ -36,6 +38,7 @@ final class PiperSpeaker: NSObject, Speaker, AVAudioPlayerDelegate {
 
     func speak(_ text: String) async {
         stopped = false
+        onSpeech?(text)
         // Keep English titles on a native English voice instead of spelling them in Turkish.
         if let title = SpeechText.englishTitle(text) {
             await fallback.speak(title,language:"en-US")
@@ -48,10 +51,13 @@ final class PiperSpeaker: NSObject, Speaker, AVAudioPlayerDelegate {
             return
         }
 
-        var next: Task<Data?, Never>? = Task { await self.synthesize(chunks[0]) }
+        guard !stopped else { return }
+        defer { next?.cancel(); next = nil }
+        next = Task { await self.synthesize(chunks[0]) }
         for index in chunks.indices {
             guard !stopped else { return }
-            guard let audio = await next?.value else {
+            guard let audio = await next?.value, !stopped else {
+                guard !stopped else { return }
                 report(Self.failed)
                 if !stopped { await fallback.speak(chunks[index...].joined(separator: " ")) }
                 return
@@ -63,6 +69,7 @@ final class PiperSpeaker: NSObject, Speaker, AVAudioPlayerDelegate {
 
     func stop() {
         stopped = true
+        next?.cancel()
         player?.stop()
         resumePlay()
         fallback.stop()
@@ -106,6 +113,7 @@ final class PiperSpeaker: NSObject, Speaker, AVAudioPlayerDelegate {
         process = server
 
         for _ in 0..<40 {
+            if stopped { return false }
             if await healthy() { return true }
             if !server.isRunning { break }
             try? await Task.sleep(nanoseconds: 500_000_000)

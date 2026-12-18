@@ -107,6 +107,10 @@ public final class VoiceLoop {
                 utterance = heard
             }
 
+            if case .wakeOnly = WakeWord.parse(utterance) {
+                await say(Self.efendim)
+                continue
+            }
             if utterance == "[ses belirsiz]" {
                 await say("Net duyamadım, tekrar eder misin?")
                 continue
@@ -121,7 +125,7 @@ public final class VoiceLoop {
                 let reply = try await respond(utterance)
                 if cancelled { break }
                 onEvent(.replied(reply))
-                await say(SpeechText.forSpeech(reply))
+                await say(SpeechText.spokenReply(reply, request: utterance))
             } catch is CancellationError {
                 if !cancelled { onEvent(.info("İşlem durduruldu.")) }
                 continue

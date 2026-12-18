@@ -116,3 +116,50 @@ final class WhisperIOTests: XCTestCase {
         XCTAssertNotNil(music?["input_schema"]?["properties"]?["playlist"])
     }
 }
+
+final class ListeningRegressionTests: XCTestCase {
+    func testRejectsRepeatedAudioWithoutDeletingRealUtterances() {
+        XCTAssertNil(TranscriptFilter.clean("Yüzü, " + String(repeating:"yüzü, ",count:65)))
+        XCTAssertNil(TranscriptFilter.clean("Atlas, müzik aç. " + String(repeating:"bir iki! ",count:7)))
+        XCTAssertNotNil(TranscriptFilter.clean("Evet. Evet. Evet."))
+        XCTAssertNotNil(TranscriptFilter.clean("Ben yüzü demedim."))
+        XCTAssertNotNil(TranscriptFilter.clean("Yüzü"))
+        XCTAssertEqual(M6.mediaCommand("Benim müzik açar mısın?", recent:false),"cal")
+    }
+}
+
+final class InterruptionTests: XCTestCase {
+    func testClickThenSpeechPreservesOnsetExactlyOnce() {
+        var gate = SpeechInterruption()
+        func feed(_ level: Float) -> Bool {
+            gate.push(Array(repeating: level, count: 800), rms: level, floor: 0.01, echoControl: true)
+        }
+        XCTAssertFalse(feed(0.18))
+        for _ in 0..<10 { XCTAssertFalse(feed(0.002)) }
+        XCTAssertFalse(feed(0.05))
+        XCTAssertFalse(feed(0.06))
+        XCTAssertTrue(feed(0.07))
+        gate.resetMonitor()
+        XCTAssertFalse(feed(0.08))
+        let audio = gate.take()
+        XCTAssertEqual(audio.count, 7200)
+        XCTAssertEqual(Array(audio.suffix(3200).prefix(800)), Array(repeating: Float(0.05), count: 800))
+        XCTAssertTrue(gate.take().isEmpty)
+        var vad = VoiceActivity()
+        vad.resumeSpeech()
+        XCTAssertEqual(vad.feed(rms: 0, duration: 0.56), .ended)
+    }
+
+    func testRejectsPlaybackAndStopPhrasesOnlyDuringHandoff() {
+        let reply = "İstanbul için hava durumuna baktım."
+        XCTAssertTrue(SpeechInterruption.discard("hava durumuna baktım", playback: reply))
+        XCTAssertTrue(SpeechInterruption.discard("Atlas, dur!", playback: reply))
+        XCTAssertFalse(SpeechInterruption.discard("Müziği durdur.", playback: reply))
+        XCTAssertFalse(SpeechInterruption.discard("Peki ya Ankara?", playback: reply))
+    }
+
+    func testVerifiedPlaybackShortcutSkipsCompoundRequests() {
+        XCTAssertTrue(M6.singlePlayback("God Is a Weapon çalar mısın?"))
+        XCTAssertFalse(M6.singlePlayback("Hurt çal ve sonra Brave aç."))
+    }
+}

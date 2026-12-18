@@ -34,10 +34,13 @@ def transcribe(audio: np.ndarray) -> dict:
             language="tr",
             initial_prompt=PROMPT,
             condition_on_previous_text=False,
-            temperature=(0.0, 0.2, 0.4),
+            temperature=0.0,
             no_speech_threshold=0.6,
         )
     segments = [s for s in result.get("segments", []) if s.get("no_speech_prob", 0.0) < 0.6]
+    # Don't spend a second inference pass on obvious decoder loops.
+    if any(s.get("compression_ratio", 0) > 2.4 for s in segments):
+        return {"text": "", "avg_logprob": -2}
     # Compare a second language hypothesis only when the first pass is uncertain.
     def score(rows):
         return sum(row.get("avg_logprob", -2) for row in rows) / max(1, len(rows)) if rows else -2
@@ -46,7 +49,7 @@ def transcribe(audio: np.ndarray) -> dict:
             other = mlx_whisper.transcribe(audio, path_or_hf_repo=MODEL, language="en",
                                            condition_on_previous_text=False, temperature=0.0)
         english = [s for s in other.get("segments", []) if s.get("no_speech_prob", 1) < 0.5]
-        if score(english) > score(segments) + 0.25:
+        if score(english) > score(segments) + 0.25 and all(s.get("compression_ratio", 0) <= 2.4 for s in english):
             segments = english
     return {"text": " ".join(s.get("text", "").strip() for s in segments).strip(),
             "avg_logprob": score(segments)}

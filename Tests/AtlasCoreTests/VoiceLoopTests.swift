@@ -136,3 +136,36 @@ final class VoiceLoopTests: XCTestCase {
         XCTAssertFalse(loop.isRunning)
     }
 }
+
+extension VoiceLoopTests {
+    func testSecondWakeStaysLocal() async {
+        let speaker = FakeSpeaker()
+        let loop = makeLoop(FakeListener(["atlas", "nasılsın", nil]), speaker)
+        await loop.runConversation(firstCommand:nil)
+        XCTAssertEqual(asked, ["nasılsın"])
+        XCTAssertEqual(speaker.spoken.first, "Efendim?")
+    }
+}
+
+extension VoiceLoopTests {
+    func testLongReplyStaysInChatAndCanBeReadInFull() async {
+        let speaker = FakeSpeaker()
+        let answer = "İstanbul'da hava açık. Yağış beklenmiyor. Rüzgâr hafif."
+        let loop = makeLoop(FakeListener(["Detaylı anlat", nil]), speaker, reply: { _ in answer })
+        await loop.runConversation(firstCommand: "Hava nasıl?")
+        XCTAssertTrue(events.contains(.replied(answer)))
+        XCTAssertEqual(speaker.spoken, ["İstanbul'da hava açık. Yağış beklenmiyor.", answer])
+        XCTAssertLessThanOrEqual(SpeechText.spokenReply(String(repeating: "kelime ", count: 100), request: "nasıl").count, 160)
+    }
+
+    func testCancelledResponseYieldsToNewCommand() async {
+        let speaker = FakeSpeaker()
+        let loop = makeLoop(FakeListener(["Müziği durdur", nil]), speaker, reply: {
+            if $0 == "Hava nasıl?" { throw CancellationError() }
+            return "Duraklatıldı."
+        })
+        await loop.runConversation(firstCommand: "Hava nasıl?")
+        XCTAssertEqual(asked, ["Hava nasıl?", "Müziği durdur"])
+        XCTAssertEqual(speaker.spoken, ["Duraklatıldı."])
+    }
+}

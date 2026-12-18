@@ -24,6 +24,32 @@ public enum SpeechText {
         return collapse(joined)
     }
 
+    /// Keep the original answer in chat. Only shorten the audio.
+    public static func spokenReply(_ reply: String, request: String) -> String {
+        let text = forSpeech(reply)
+        let query = WakeWord.fold(request)
+        if ["ayrıntılı", "detaylı", "uzun anlat", "tamamını oku", "sesli oku", "baştan sona", "tek tek anlat"].contains(where: { query.contains($0) }) { return text }
+        var result = ""
+        var sentence = ""
+        var count = 0
+        for word in text.split(separator: " ") {
+            let piece = sentence.isEmpty ? String(word) : sentence + " " + word
+            if result.count + piece.count + (result.isEmpty ? 0 : 1) > 160 {
+                if !result.isEmpty { return result }
+                guard !sentence.isEmpty else { return "Yanıtı ekrana yazdım." }
+                return sentence.count == 160 ? sentence : sentence + "…"
+            }
+            sentence = piece
+            if let last = word.last, ".!?…".contains(last) {
+                result += (result.isEmpty ? "" : " ") + sentence
+                sentence = ""
+                count += 1
+                if count == 2 { return result }
+            }
+        }
+        return text
+    }
+
     public static func chunks(_ text: String, maxLength: Int = 220) -> [String] {
         var sentences: [String] = []
         var current = ""

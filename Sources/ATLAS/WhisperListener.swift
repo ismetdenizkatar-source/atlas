@@ -50,7 +50,7 @@ final class WhisperServer {
     func transcribe(_ wav: Data) async -> String? {
         guard let result = try? await session.data(for: WhisperRequest.transcribe(wav: wav, port: WhisperRequest.port)),
               (result.1 as? HTTPURLResponse)?.statusCode == 200 else { return nil }
-        guard let text = WhisperRequest.parse(result.0), !text.isEmpty else { return nil }
+        guard let raw = WhisperRequest.parse(result.0), let text = TranscriptFilter.clean(raw) else { return nil }
         let score = (try? JSONDecoder().decode(JSONValue.self,from:result.0))?["avg_logprob"]?.doubleValue
         if let score, score < -1.0 { return "[ses belirsiz]" }
         return text
@@ -72,15 +72,16 @@ final class WhisperServer {
 @MainActor
 final class WhisperListener: Listener {
     static let sampleRate = 16_000.0
+    var onRejected: (() -> Void)?
     var onTranscribing: (() -> Void)?
 
     var onLevel: ((Double) -> Void)?
+    var playback = ""
     var interrupt: (() -> Void)? {
-        didSet { monitorID = UUID(); buffer.removeAll(); busy = false }
+        didSet { interruption.resetMonitor() }
     }
-    private var monitorID = UUID()
-    private var buffer = [Float]()
-    private var busy = false
+    private var interruption = SpeechInterruption()
+    private var echoControl = false
     private var generation = 0
     private let server: WhisperServer
     private let engine = AVAudioEngine()
@@ -103,16 +104,26 @@ final class WhisperListener: Listener {
         let started = Date()
         while current == generation && !Task.isCancelled {
             let remaining = timeout - Date().timeIntervalSince(started)
+            let interrupted = interruption.pending
             guard remaining > 0, let audio = await capture(timeout: remaining) else { return nil }
             onTranscribing?()
             let wav = WAVEncoder.pcm16(samples: audio, sampleRate: Int(Self.sampleRate))
-            if let text = await server.transcribe(wav), current == generation, let clean = TranscriptFilter.clean(text) { return clean }
+            let decoded = await server.transcribe(wav)
+            guard current == generation else { return nil }
+            if let decoded {
+                if !interrupted || (decoded != "[ses belirsiz]" && !SpeechInterruption.discard(decoded, playback: playback)) {
+                    return decoded
+                }
+            }
+            onRejected?()
         }
         return nil
     }
 
     func stop() {
         generation += 1
+        interruption = SpeechInterruption()
+        playback = ""
         interrupt = nil
         preRoll.removeAll()
         finish(nil)
@@ -129,8 +140,9 @@ final class WhisperListener: Listener {
         var fresh = VoiceActivity()
         fresh.noiseFloor = activity.noiseFloor
         activity = fresh
-        collecting = false
-        utterance = []
+        utterance = interruption.take()
+        collecting = !utterance.isEmpty
+        if collecting { activity.resumeSpeech() }
         return await withCheckedContinuation { continuation in
             self.continuation = continuation
             timeoutTimer = Timer.scheduledTimer(withTimeInterval: timeout, repeats: false) { [weak self] _ in
@@ -145,6 +157,12 @@ final class WhisperListener: Listener {
     private func startEngine() throws {
         if !tapInstalled {
             let input = engine.inputNode
+            // Use the Mac's echo suppression where the input route supports it.
+            if !input.isVoiceProcessingEnabled { try? input.setVoiceProcessingEnabled(true) }
+            echoControl = input.isVoiceProcessingEnabled
+            if #available(macOS 14.0, *), echoControl {
+                input.voiceProcessingOtherAudioDuckingConfiguration = .init(enableAdvancedDucking: false, duckingLevel: .min)
+            }
             let format = input.outputFormat(forBus: 0)
             guard let converter = AVAudioConverter(from: format, to: target) else { throw URLError(.cannotDecodeContentData) }
             let target = self.target
@@ -179,25 +197,11 @@ final class WhisperListener: Listener {
         guard !samples.isEmpty else { return }
         let level = (samples.reduce(Float.zero) { $0 + $1 * $1 } / Float(samples.count)).squareRoot()
         onLevel?(Double(level)*10)
-        if interrupt != nil {
-            buffer.append(contentsOf:samples)
-            if buffer.count > 24000 { buffer.removeFirst(buffer.count - 24000) }
-            if !busy, buffer.count >= 20800 {
-                let chunk = buffer
-                buffer = Array(buffer.suffix(8000))
-                guard chunk.contains(where:{ abs($0) > 0.07 }) else { return }
-                busy = true
-                let id = monitorID
-                Task {
-                    let wav = WAVEncoder.pcm16(samples:chunk,sampleRate:16000)
-                    let text = await server.transcribe(wav)
-                    guard id == monitorID else { return }
-                    busy = false
-                    if let text {
-                        let key = text.lowercased().filter { $0.isLetter }
-                        if ["atlas","atlasdur","atlassus","atlasbekle"].contains(key) { interrupt?() }
-                    }
-                }
+        if interrupt != nil || interruption.pending {
+            if interruption.push(samples, rms: level, floor: activity.noiseFloor, echoControl: echoControl) {
+                let stop = interrupt
+                interrupt = nil
+                stop?()
             }
             return
         }
