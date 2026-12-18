@@ -1,19 +1,134 @@
 import Foundation
+
+/// Something that hears one utterance: returns it after a pause, or nil if nothing was said in time.
 public protocol Listener: AnyObject {
     func listen(timeout: TimeInterval) async -> String?
     func stop()
 }
+
+/// Something that says text out loud and returns when it has finished.
 public protocol Speaker: AnyObject {
     func speak(_ text: String) async
     func stop()
 }
-public enum VoiceEvent: Equatable { case listening, heard(String), thinking, replied(String), speaking, info(String), ended }
+
+public enum VoiceEvent: Equatable {
+    case listening, heard(String), thinking, replied(String), speaking, info(String), ended
+}
+
+/// The spoken conversation: listen → think → speak → listen for a follow-up, and the "Atlas" listening mode.
 @MainActor
 public final class VoiceLoop {
+    public static let goodbye = "Tamam, ihtiyacın olursa buradayım."
+    public static let efendim = "Efendim?"
+    public static let listeningModeExpired = "Dinleme modu 10 dakika dolduğu için kapandı. Tekrar açmak için menüden Dinleme Modu'nu seç."
+    public static let microphoneUnavailable = "Mikrofonu dinleyemiyorum, dinleme modunu kapattım. Mikrofon iznini kontrol edip tekrar dene."
+    public static let followUpTimeout: TimeInterval = 8
+    public static let wakeListenTimeout: TimeInterval = 55
+
+    private let listener: Listener
+    private let speaker: Speaker
+    private let respond: (String) async throws -> String
+    private let onEvent: (VoiceEvent) -> Void
+    private let now: () -> Date
+    private var cancelled = false
+    public private(set) var isRunning = false
+
     public init(listener: Listener, speaker: Speaker, respond: @escaping (String) async throws -> String,
-                onEvent: @escaping (VoiceEvent) -> Void, now: @escaping () -> Date = Date.init) {}
-    public var isRunning: Bool { true }
-    public func runConversation(firstCommand: String?) async {}
-    public func runListeningMode(until deadline: Date?) async {}
-    public func cancel() {}
+                onEvent: @escaping (VoiceEvent) -> Void, now: @escaping () -> Date = Date.init) {
+        self.listener = listener
+        self.speaker = speaker
+        self.respond = respond
+        self.onEvent = onEvent
+        self.now = now
+    }
+
+    public func runConversation(firstCommand: String?) async {
+        isRunning = true
+        cancelled = false
+        defer { isRunning = false }
+        await conversation(firstCommand)
+    }
+
+    public func runListeningMode(until deadline: Date?) async {
+        isRunning = true
+        cancelled = false
+        defer { isRunning = false }
+        var quickFailures = 0
+
+        while !cancelled {
+            if let deadline, now() >= deadline {
+                onEvent(.info(Self.listeningModeExpired))
+                break
+            }
+            let started = now()
+            guard let heard = await listener.listen(timeout: Self.wakeListenTimeout) else {
+                // A listener that gives up instantly (no permission, no microphone) must not spin forever.
+                if now().timeIntervalSince(started) < 0.5 {
+                    quickFailures += 1
+                    if quickFailures >= 3 { onEvent(.info(Self.microphoneUnavailable)); break }
+                } else {
+                    quickFailures = 0
+                }
+                continue
+            }
+            quickFailures = 0
+            if cancelled { break }
+            switch WakeWord.parse(heard) {
+            case .command(let command):
+                await conversation(command)
+            case .wakeOnly:
+                await say(Self.efendim)
+                await conversation(nil)
+            case .none:
+                continue
+            }
+        }
+    }
+
+    public func cancel() {
+        cancelled = true
+        listener.stop()
+        speaker.stop()
+    }
+
+    private func conversation(_ firstCommand: String?) async {
+        var next = firstCommand
+        while !cancelled {
+            let utterance: String
+            if let pending = next {
+                utterance = pending
+                next = nil
+            } else {
+                onEvent(.listening)
+                guard let heard = await listener.listen(timeout: Self.followUpTimeout), !cancelled else { break }
+                utterance = heard
+            }
+
+            if WakeWord.isEnd(utterance) {
+                await say(Self.goodbye)
+                break
+            }
+            onEvent(.heard(utterance))
+            onEvent(.thinking)
+            do {
+                let reply = try await respond(utterance)
+                if cancelled { break }
+                onEvent(.replied(reply))
+                await say(SpeechText.forSpeech(reply))
+            } catch {
+                let atlasError = (error as? AtlasError) ?? .unexpected(status: -1)
+                onEvent(.info(atlasError.turkishMessage))
+                await say(atlasError.turkishMessage)
+                break
+            }
+        }
+        onEvent(.ended)
+    }
+
+    private func say(_ text: String) async {
+        guard !cancelled, !text.isEmpty else { return }
+        onEvent(.speaking)
+        await speaker.speak(text)
+    }
 }

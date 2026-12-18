@@ -21,8 +21,15 @@ public final class Settings {
         }
     }
 
-    public var voice: VoiceChoice { get { .dfki } set {} }
-    public var speed: VoiceSpeed { get { .slow } set {} }
+    public var voice: VoiceChoice {
+        get { defaults.string(forKey: "voice").flatMap(VoiceChoice.init(rawValue:)) ?? .fahrettin }
+        set { defaults.set(newValue.rawValue, forKey: "voice") }
+    }
+
+    public var speed: VoiceSpeed {
+        get { defaults.string(forKey: "speed").flatMap(VoiceSpeed.init(rawValue:)) ?? .normal }
+        set { defaults.set(newValue.rawValue, forKey: "speed") }
+    }
 
     public var apiKey: String? { secrets.read() }
     public var hasKey: Bool { !(apiKey ?? "").isEmpty }

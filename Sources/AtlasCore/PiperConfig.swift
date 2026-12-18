@@ -2,23 +2,82 @@ import Foundation
 #if canImport(FoundationNetworking)
 import FoundationNetworking
 #endif
+
 public enum VoiceChoice: String, CaseIterable {
-    case fahrettin = "tr_TR-fahrettin-medium", fettah = "tr_TR-fettah-medium", dfki = "tr_TR-dfki-medium"
-    public var displayName: String { "" }
+    case fahrettin = "tr_TR-fahrettin-medium"
+    case fettah = "tr_TR-fettah-medium"
+    case dfki = "tr_TR-dfki-medium"
+
+    public var displayName: String {
+        switch self {
+        case .fahrettin: return "Fahrettin"
+        case .fettah: return "Fettah"
+        case .dfki: return "DFKI"
+        }
+    }
 }
+
 public enum VoiceSpeed: String, CaseIterable {
     case slow, normal, fast
-    public var lengthScale: Double { 0 }
-    public var displayName: String { "" }
+
+    public var lengthScale: Double {
+        switch self {
+        case .slow: return 1.15
+        case .normal: return 1.0
+        case .fast: return 0.87
+        }
+    }
+
+    public var displayName: String {
+        switch self {
+        case .slow: return "Yavaş"
+        case .normal: return "Normal"
+        case .fast: return "Hızlı"
+        }
+    }
 }
+
+/// Where Piper lives on the Mac and how its local server is started.
 public struct PiperPaths {
-    public init(base: URL) {}
-    public var python: URL { URL(fileURLWithPath: "/") }
-    public var voices: URL { URL(fileURLWithPath: "/") }
-    public func isInstalled(fileExists: (String) -> Bool) -> Bool { false }
-    public func serverArguments(voice: VoiceChoice, port: Int) -> [String] { [] }
+    public static let port = 5591
+    public let base: URL
+
+    public init(base: URL) { self.base = base }
+
+    public var python: URL { base.appendingPathComponent("venv/bin/python") }
+    public var voices: URL { base.appendingPathComponent("voices") }
+
+    public func isInstalled(fileExists: (String) -> Bool) -> Bool {
+        fileExists(python.path)
+            && fileExists(voices.appendingPathComponent(VoiceChoice.fahrettin.rawValue + ".onnx").path)
+    }
+
+    public func serverArguments(voice: VoiceChoice, port: Int) -> [String] {
+        ["-m", "piper_tts.http_server",
+         "-m", voice.rawValue,
+         "--data-dir", voices.path,
+         "--download-dir", voices.path,
+         "--host", "127.0.0.1",
+         "--port", "\(port)"]
+    }
 }
+
 public enum PiperRequest {
-    public static func synthesize(text: String, voice: VoiceChoice, speed: VoiceSpeed, port: Int) -> URLRequest { URLRequest(url: URL(string: "http://x")!) }
-    public static func health(port: Int) -> URLRequest { URLRequest(url: URL(string: "http://x")!) }
+    static func url(_ path: String, port: Int) -> URL { URL(string: "http://127.0.0.1:\(port)/\(path)")! }
+
+    public static func synthesize(text: String, voice: VoiceChoice, speed: VoiceSpeed, port: Int) -> URLRequest {
+        var request = URLRequest(url: url("synthesize", port: port))
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "content-type")
+        request.timeoutInterval = 30
+        let body: [String: Any] = ["text": text, "voice": voice.rawValue, "length_scale": speed.lengthScale]
+        request.httpBody = try? JSONSerialization.data(withJSONObject: body)
+        return request
+    }
+
+    public static func health(port: Int) -> URLRequest {
+        var request = URLRequest(url: url("health", port: port))
+        request.timeoutInterval = 2
+        return request
+    }
 }

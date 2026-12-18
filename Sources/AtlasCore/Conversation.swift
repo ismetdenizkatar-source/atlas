@@ -8,6 +8,7 @@ public final class Conversation {
     public nonisolated static let maxCharacters = 12_000
     public nonisolated static let historyMessages = 20 // 10 user/assistant pairs
     public nonisolated static let maxTokens = 1500
+    public nonisolated static let spokenMaxTokens = 400
     public nonisolated static let looksLikeKeyMessage = "API anahtarını sohbete yazma. Ayarlar'a yapıştır."
     public nonisolated static let tooLongMessage = "Mesaj çok uzun. Daha kısa parçalar hâlinde gönder."
 
@@ -38,8 +39,9 @@ public final class Conversation {
 
         let user = ChatMessage(role: .user, text: text)
         let window = Array(history.suffix(Self.historyMessages)) + [user]
-        let system = Persona.systemPrompt(userName: userName, now: Date(), timeZone: .current)
-        let reply = try await client.send(system: system, messages: window, maxTokens: Self.maxTokens)
+        let system = Persona.systemPrompt(userName: userName, now: Date(), timeZone: .current, spoken: spoken)
+        let reply = try await client.send(system: system, messages: window,
+                                          maxTokens: spoken ? Self.spokenMaxTokens : Self.maxTokens)
 
         history.append(user)
         history.append(ChatMessage(role: .assistant, text: reply.text))
