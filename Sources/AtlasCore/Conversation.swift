@@ -31,7 +31,7 @@ public final class Conversation {
     }
 
     /// Returns ATLAS's reply. Returns "" without sending when a request is already in flight.
-    public func send(_ text: String) async throws -> String {
+    public func send(_ text: String, spoken: Bool = false) async throws -> String {
         guard !isWaiting else { return "" }
         isWaiting = true
         defer { isWaiting = false }

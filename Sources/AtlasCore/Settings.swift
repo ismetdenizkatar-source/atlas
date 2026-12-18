@@ -21,6 +21,9 @@ public final class Settings {
         }
     }
 
+    public var voice: VoiceChoice { get { .dfki } set {} }
+    public var speed: VoiceSpeed { get { .slow } set {} }
+
     public var apiKey: String? { secrets.read() }
     public var hasKey: Bool { !(apiKey ?? "").isEmpty }
 

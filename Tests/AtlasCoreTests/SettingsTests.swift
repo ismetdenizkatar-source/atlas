@@ -53,3 +53,19 @@ final class SettingsTests: XCTestCase {
         XCTAssertFalse(stored.values.contains { "\($0)".contains("sk-ant") })
     }
 }
+
+final class VoiceSettingsTests: XCTestCase {
+    func testVoiceDefaultsAndPersistence() {
+        let suite = "atlas-voice-\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let settings = Settings(defaults: defaults, secrets: MemorySecretStore())
+        XCTAssertEqual(settings.voice, .fahrettin)
+        XCTAssertEqual(settings.speed, .normal)
+        settings.voice = .dfki
+        settings.speed = .fast
+        let again = Settings(defaults: defaults, secrets: MemorySecretStore())
+        XCTAssertEqual(again.voice, .dfki)
+        XCTAssertEqual(again.speed, .fast)
+    }
+}

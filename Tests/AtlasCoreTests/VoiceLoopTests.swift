@@ -1,0 +1,136 @@
+import XCTest
+@testable import AtlasCore
+
+final class FakeListener: Listener {
+    var script: [String?]
+    var timeouts: [TimeInterval] = []
+    var stopped = false
+    init(_ script: [String?]) { self.script = script }
+    func listen(timeout: TimeInterval) async -> String? {
+        timeouts.append(timeout)
+        if stopped || script.isEmpty { return nil }
+        return script.removeFirst()
+    }
+    func stop() { stopped = true }
+}
+
+final class FakeSpeaker: Speaker {
+    var spoken: [String] = []
+    var stopped = false
+    func speak(_ text: String) async { spoken.append(text) }
+    func stop() { stopped = true }
+}
+
+@MainActor
+final class VoiceLoopTests: XCTestCase {
+    private var events: [VoiceEvent] = []
+    private var asked: [String] = []
+
+    private func makeLoop(_ listener: FakeListener, _ speaker: FakeSpeaker,
+                          reply: @escaping (String) throws -> String = { "Cevap: \($0)" },
+                          now: @escaping () -> Date = Date.init) -> VoiceLoop {
+        events = []; asked = []
+        return VoiceLoop(listener: listener, speaker: speaker, respond: { [unowned self] text in
+            self.asked.append(text)
+            return try reply(text)
+        }, onEvent: { [unowned self] in self.events.append($0) }, now: now)
+    }
+
+    func testFirstCommandSkipsListening() async {
+        let listener = FakeListener([nil])
+        let loop = makeLoop(listener, FakeSpeaker())
+        await loop.runConversation(firstCommand: "saat kaç")
+        XCTAssertEqual(asked, ["saat kaç"])
+        XCTAssertEqual(listener.timeouts, [8]) // only the follow-up listen
+    }
+
+    func testFollowUpContinues() async {
+        let speaker = FakeSpeaker()
+        let loop = makeLoop(FakeListener(["merhaba", "nasılsın", nil]), speaker)
+        await loop.runConversation(firstCommand: nil)
+        XCTAssertEqual(asked, ["merhaba", "nasılsın"])
+        XCTAssertEqual(speaker.spoken, ["Cevap: merhaba", "Cevap: nasılsın"])
+        XCTAssertEqual(events.last, .ended)
+    }
+
+    func testSilenceEnds() async {
+        let loop = makeLoop(FakeListener([nil]), FakeSpeaker())
+        await loop.runConversation(firstCommand: nil)
+        XCTAssertTrue(asked.isEmpty)
+        XCTAssertEqual(events, [.listening, .ended])
+    }
+
+    func testEndPhraseSaysGoodbye() async {
+        let speaker = FakeSpeaker()
+        let loop = makeLoop(FakeListener(["merhaba", "tamam teşekkürler"]), speaker)
+        await loop.runConversation(firstCommand: nil)
+        XCTAssertEqual(asked, ["merhaba"])
+        XCTAssertEqual(speaker.spoken.last, "Tamam, ihtiyacın olursa buradayım.")
+        XCTAssertEqual(events.last, .ended)
+    }
+
+    func testErrorIsSpokenAndEnds() async {
+        let speaker = FakeSpeaker()
+        let loop = makeLoop(FakeListener(["merhaba", "devam"]), speaker, reply: { _ in throw AtlasError.noCredit })
+        await loop.runConversation(firstCommand: nil)
+        XCTAssertEqual(speaker.spoken, [AtlasError.noCredit.turkishMessage])
+        XCTAssertTrue(events.contains(.info(AtlasError.noCredit.turkishMessage)))
+        XCTAssertEqual(asked, ["merhaba"])
+        XCTAssertEqual(events.last, .ended)
+    }
+
+    func testSpokenTextIsCleaned() async {
+        let speaker = FakeSpeaker()
+        let loop = makeLoop(FakeListener([nil]), speaker, reply: { _ in "**Selam** 🎉" })
+        await loop.runConversation(firstCommand: "merhaba")
+        XCTAssertEqual(speaker.spoken, ["Selam"])
+        XCTAssertTrue(events.contains(.replied("**Selam** 🎉")))
+    }
+
+    func testListeningModeIgnoresNonWake() async {
+        let start = Date()
+        var calls = 0
+        let loop = makeLoop(FakeListener(["bugün hava güzel", "Atlas saat kaç"]), FakeSpeaker(), now: {
+            calls += 1
+            return start.addingTimeInterval(Double(calls) * 100)
+        })
+        await loop.runListeningMode(until: start.addingTimeInterval(600))
+        XCTAssertEqual(asked, ["saat kaç"])
+    }
+
+    func testWakeOnlyAsksEfendim() async {
+        let speaker = FakeSpeaker()
+        let start = Date()
+        var calls = 0
+        let loop = makeLoop(FakeListener(["Atlas", "nasılsın", nil]), speaker, now: {
+            calls += 1
+            return calls > 1 ? start.addingTimeInterval(1000) : start
+        })
+        await loop.runListeningMode(until: start.addingTimeInterval(600))
+        XCTAssertEqual(speaker.spoken.first, "Efendim?")
+        XCTAssertEqual(asked, ["nasılsın"])
+    }
+
+    func testListeningModeStopsAtDeadline() async {
+        let start = Date()
+        let loop = makeLoop(FakeListener(["a", "b", "c"]), FakeSpeaker(), now: { start.addingTimeInterval(601) })
+        await loop.runListeningMode(until: start.addingTimeInterval(600))
+        XCTAssertTrue(events.contains { if case .info(let m) = $0 { return m.contains("10 dakika") } else { return false } })
+        XCTAssertTrue(asked.isEmpty)
+    }
+
+    func testCancelStops() async {
+        let listener = FakeListener(["merhaba", "devam", "daha"])
+        let speaker = FakeSpeaker()
+        var loop: VoiceLoop!
+        loop = makeLoop(listener, speaker, reply: { _ in
+            loop.cancel()
+            return "tamam"
+        })
+        await loop.runConversation(firstCommand: nil)
+        XCTAssertTrue(listener.stopped)
+        XCTAssertTrue(speaker.stopped)
+        XCTAssertEqual(asked, ["merhaba"])
+        XCTAssertFalse(loop.isRunning)
+    }
+}

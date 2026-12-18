@@ -2,7 +2,7 @@ import Foundation
 
 /// ATLAS's character and the context it needs every turn.
 public enum Persona {
-    public static func systemPrompt(userName: String?, now: Date, timeZone: TimeZone) -> String {
+    public static func systemPrompt(userName: String?, now: Date, timeZone: TimeZone, spoken: Bool = false) -> String {
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: "tr_TR")
         formatter.timeZone = timeZone
