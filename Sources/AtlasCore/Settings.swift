@@ -22,7 +22,7 @@ public final class Settings {
     }
 
     public var voice: VoiceChoice {
-        get { defaults.string(forKey: "voice").flatMap(VoiceChoice.init(rawValue:)) ?? .fahrettin }
+        get { defaults.string(forKey: "voice").flatMap(VoiceChoice.init(rawValue:)) ?? .dfki }
         set { defaults.set(newValue.rawValue, forKey: "voice") }
     }
 

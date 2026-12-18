@@ -119,7 +119,7 @@ final class SettingsWindowController: NSWindowController {
             installButton.title = installed ? "Sesi Yeniden Kur" : "Sesi Kur"
             installLabel.stringValue = installed
                 ? "Erkek ses kurulu ✓"
-                : "Erkek ses (Piper) kurulu değil. Sesi Kur yaklaşık 250 MB indirir ve birkaç dakika sürer. Kurulana kadar ATLAS Mac'in kendi sesini kullanır."
+                : "Erkek ses (Piper) kurulu değil. Sesi Kur yaklaşık 150 MB indirir ve birkaç dakika sürer. Kurulana kadar ATLAS Mac'in kendi sesini kullanır."
         }
     }
 

@@ -1,5 +1,5 @@
 #!/bin/bash
-# ATLAS ses kurulumu: Piper (yerel, ücretsiz Türkçe ses) ve üç Türkçe erkek sesi.
+# ATLAS ses kurulumu: Piper (yerel, ücretsiz) ve resmi Türkçe erkek sesi DFKI.
 # Kullanım: setup-voice.sh "<kurulum klasörü>"
 set -euo pipefail
 
@@ -17,9 +17,7 @@ echo "ADIM 2/3: Piper kuruluyor (birkaç dakika sürebilir)…"
 "$BASE/bin/uv" venv --python 3.12 --allow-existing "$BASE/venv"
 "$BASE/bin/uv" pip install --python "$BASE/venv/bin/python" "piper-tts[http]==1.9.2"
 
-echo "ADIM 3/3: Türkçe erkek sesleri indiriliyor…"
-"$BASE/venv/bin/python" -m piper_tts.download_voices \
-  tr_TR-fahrettin-medium tr_TR-fettah-medium tr_TR-dfki-medium \
-  --data-dir "$BASE/voices"
+echo "ADIM 3/3: Türkçe erkek sesi (DFKI) indiriliyor…"
+"$BASE/venv/bin/python" -m piper_tts.download_voices tr_TR-dfki-medium --data-dir "$BASE/voices"
 
 echo "TAMAM"

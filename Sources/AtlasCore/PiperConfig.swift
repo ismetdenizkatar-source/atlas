@@ -3,16 +3,14 @@ import Foundation
 import FoundationNetworking
 #endif
 
+/// Turkish voices published on rhasspy/piper-voices (main). Today that is DFKI alone;
+/// Fahrettin and Fettah exist only in unmerged pull requests and 404 on download.
 public enum VoiceChoice: String, CaseIterable {
-    case fahrettin = "tr_TR-fahrettin-medium"
-    case fettah = "tr_TR-fettah-medium"
     case dfki = "tr_TR-dfki-medium"
 
     public var displayName: String {
         switch self {
-        case .fahrettin: return "Fahrettin"
-        case .fettah: return "Fettah"
-        case .dfki: return "DFKI"
+        case .dfki: return "DFKI (erkek)"
         }
     }
 }
@@ -49,7 +47,7 @@ public struct PiperPaths {
 
     public func isInstalled(fileExists: (String) -> Bool) -> Bool {
         fileExists(python.path)
-            && fileExists(voices.appendingPathComponent(VoiceChoice.fahrettin.rawValue + ".onnx").path)
+            && fileExists(voices.appendingPathComponent(VoiceChoice.dfki.rawValue + ".onnx").path)
     }
 
     public func serverArguments(voice: VoiceChoice, port: Int) -> [String] {
