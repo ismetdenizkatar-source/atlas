@@ -18,7 +18,7 @@ public protocol ToolExecutor: AnyObject {
 public enum ToolCatalog {
     public static let expertTool = "uzmana_sor"
     public static let names = [
-        "uygulama_ac", "muzik", "ses_duzeyi", "zamanlayici_kur", "zamanlayici_durum", "zamanlayici_iptal",
+        "uygulama_ac", "muzik", "muzik_kutuphane", "ses_duzeyi", "zamanlayici_kur", "zamanlayici_durum", "zamanlayici_iptal",
         "not_al", "notlarda_ara", "dosya_bul", "dosya_goster", expertTool,
     ]
 
@@ -28,8 +28,13 @@ public enum ToolCatalog {
                  ["ad": prop("string", "Uygulamanın adı")], required: ["ad"]),
             tool("muzik", "Spotify ya da Müzik (Apple Music) uygulamasını yönetir: çal, duraklat, sonraki, önceki ya da şu an çalanı söyle. 'cal' ile birlikte sorgu verilirse o şarkı/sanatçı kullanıcının kütüphanesinde aranıp çalınır; kütüphanede yoksa uygulamada arama açılır ve kullanıcı seçer. Sonuç metni gerçekte ne olduğunu söyler; ona göre konuş.",
                  ["islem": ["type": "string", "enum": ["cal", "duraklat", "sonraki", "onceki", "calan"], "description": "Yapılacak işlem"],
-                  "sorgu": prop("string", "Çalınacak şarkı, sanatçı ya da albüm (isteğe bağlı, sadece 'cal' ile)")],
+                  "sorgu": prop("string", "Çalınacak şarkı, sanatçı ya da albüm (isteğe bağlı, sadece 'cal' ile)"),
+                  "playlist": prop("string", "Çalınacak playlist'in adı ya da bir kısmı (isteğe bağlı, sadece 'cal' ile, Müzik uygulaması)")],
                  required: ["islem"]),
+            tool("muzik_kutuphane", "Müzik (Apple Music) kütüphanesine bakar: playlist adlarını ya da sanatçıları listeler; tarz verilirse o türdeki sanatçıları getirir. Spotify'da çalışmaz.",
+                 ["icerik": ["type": "string", "enum": ["playlistler", "sanatcilar"], "description": "Ne listelenecek"],
+                  "tarz": prop("string", "Tür filtresi, örneğin Country, Rock (isteğe bağlı, sadece sanatçılar için)")],
+                 required: ["icerik"]),
             tool("ses_duzeyi", "Mac'in ses seviyesini yüzde olarak ayarlar (0 sessiz, 100 en yüksek).",
                  ["yuzde": ["type": "integer", "minimum": 0, "maximum": 100]], required: ["yuzde"]),
             tool("zamanlayici_kur", "Odak ya da mola için zamanlayıcı başlatır. Süre dolunca ATLAS sesli haber verir. Aynı anda tek zamanlayıcı olur.",

@@ -8,6 +8,7 @@ final class SettingsWindowController: NSWindowController {
     var onConnected: (() -> Void)?
     var onTestVoice: (() -> Void)?
     var onVoiceInstalled: (() -> Void)?
+    var onListenChanged: (() -> Void)?
 
     private let settings: Settings
     private let nameField = NSTextField()
@@ -21,11 +22,16 @@ final class SettingsWindowController: NSWindowController {
     private let installLabel = NSTextField(wrappingLabelWithString: "")
     private var installer: Process?
     private var lastInstallLine = ""
+    private let listenModelPopup = NSPopUpButton()
+    private let launchCheckbox = NSButton(checkboxWithTitle: "ATLAS açılınca dinlemeye başla", target: nil, action: nil)
+    private let listenInstallButton = NSButton(title: "Dinlemeyi Kur", target: nil, action: nil)
+    private let listenLabel = NSTextField(wrappingLabelWithString: "")
+    private let listenRunner = ScriptRunner()
 
     init(settings: Settings) {
         self.settings = settings
         let window = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 440, height: 540),
+            contentRect: NSRect(x: 0, y: 0, width: 460, height: 720),
             styleMask: [.titled, .closable],
             backing: .buffered, defer: false)
         window.title = "ATLAS Ayarları"
@@ -84,18 +90,36 @@ final class SettingsWindowController: NSWindowController {
         let voiceButtons = NSStackView(views: [installButton, button("Sesi Dene", #selector(testVoice))])
         voiceButtons.spacing = 8
 
+        listenModelPopup.addItems(withTitles: WhisperModel.allCases.map(\.displayName))
+        listenModelPopup.target = self
+        listenModelPopup.action = #selector(listenChanged)
+        launchCheckbox.target = self
+        launchCheckbox.action = #selector(listenChanged)
+        listenInstallButton.target = self
+        listenInstallButton.action = #selector(installListen)
+        listenInstallButton.bezelStyle = .rounded
+        listenLabel.font = .systemFont(ofSize: 11)
+        listenLabel.textColor = .secondaryLabelColor
+        listenRunner.onLine = { [weak self] line in self?.listenLabel.stringValue = line }
+        listenRunner.onFinish = { [weak self] ok, last in self?.listenFinished(ok: ok, last: last) }
+
+        let listenRow = NSStackView(views: [NSTextField(labelWithString: "Model:"), listenModelPopup])
+        listenRow.spacing = 8
+
         let stack = NSStackView(views: [label("Adın"), nameField, label("Claude anahtarı"), keyField, keyState, actions, links, result,
-                                        label("Ses"), voiceRow, voiceButtons, installLabel])
+                                        label("Ses"), voiceRow, voiceButtons, installLabel,
+                                        label("Dinleme (Whisper)"), listenRow, launchCheckbox, listenInstallButton, listenLabel])
         stack.orientation = .vertical
         stack.alignment = .leading
         stack.spacing = 6
         stack.setCustomSpacing(14, after: nameField)
         stack.setCustomSpacing(14, after: keyState)
         stack.setCustomSpacing(18, after: result)
+        stack.setCustomSpacing(18, after: installLabel)
         stack.translatesAutoresizingMaskIntoConstraints = false
         content.addSubview(stack)
 
-        for field in [nameField, keyField, result, installLabel] {
+        for field in [nameField, keyField, result, installLabel, listenLabel] {
             field.translatesAutoresizingMaskIntoConstraints = false
             field.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
         }
@@ -114,6 +138,9 @@ final class SettingsWindowController: NSWindowController {
         result.stringValue = ""
         voicePopup.selectItem(at: VoiceChoice.allCases.firstIndex(of: settings.voice) ?? 0)
         speedPopup.selectItem(at: VoiceSpeed.allCases.firstIndex(of: settings.speed) ?? 1)
+        listenModelPopup.selectItem(at: WhisperModel.allCases.firstIndex(of: settings.whisperModel) ?? 0)
+        launchCheckbox.state = settings.listenOnLaunch ? .on : .off
+        refreshListenStatus()
         if installer == nil {
             let installed = PiperPaths(base: VoiceController.piperBase).isInstalled(fileExists: FileManager.default.fileExists(atPath:))
             installButton.title = installed ? "Sesi Yeniden Kur" : "Sesi Kur"
@@ -173,6 +200,54 @@ final class SettingsWindowController: NSWindowController {
             onChange?()
         } catch {
             show("Anahtar silinemedi. Bir daha dener misin?", ok: false)
+        }
+    }
+
+    private func refreshListenStatus() {
+        guard !listenRunner.isRunning else { return }
+        let installed = PiperPaths(base: VoiceController.piperBase)
+            .isWhisperInstalled(settings.whisperModel, fileExists: FileManager.default.fileExists(atPath:))
+        listenInstallButton.title = installed ? "Dinlemeyi Yeniden Kur" : "Dinlemeyi Kur"
+        listenLabel.textColor = .secondaryLabelColor
+        listenLabel.stringValue = installed
+            ? "Whisper kurulu ✓ Türkçe-İngilizce karışık konuşmayı anlar, ses Mac'ten çıkmaz, \"Atlas\" dinlemesi süresizdir."
+            : "Whisper kurulu değil. Kurulunca ATLAS Türkçe-İngilizce karışık konuşmayı çok daha iyi anlar ve sürekli \"Atlas\" dinler. Seçili model indirilir; birkaç dakika sürer."
+    }
+
+    @objc private func listenChanged() {
+        settings.whisperModel = WhisperModel.allCases[max(0, listenModelPopup.indexOfSelectedItem)]
+        settings.listenOnLaunch = launchCheckbox.state == .on
+        refreshListenStatus()
+        onListenChanged?()
+    }
+
+    @objc private func installListen() {
+        guard let script = Bundle.main.url(forResource: "setup-listen", withExtension: "sh") else {
+            listenLabel.stringValue = "Kurulum dosyası uygulamanın içinde bulunamadı."
+            return
+        }
+        let model = settings.whisperModel
+        guard listenRunner.run(script: script, arguments: [VoiceController.piperBase.path, model.repo, model.rawValue]) else {
+            listenLabel.stringValue = "Kurulum başlatılamadı."
+            return
+        }
+        listenInstallButton.isEnabled = false
+        listenModelPopup.isEnabled = false
+        listenLabel.textColor = .labelColor
+        listenLabel.stringValue = "Kurulum başladı…"
+    }
+
+    private func listenFinished(ok: Bool, last: String) {
+        listenInstallButton.isEnabled = true
+        listenModelPopup.isEnabled = true
+        if ok {
+            refreshListenStatus()
+            listenLabel.textColor = .labelColor
+            listenLabel.stringValue = "Dinleme hazır ✓ Menüden Dinleme Modu'nu açabilir ya da ⌥Space ile konuşabilirsin."
+            onListenChanged?()
+        } else {
+            listenLabel.textColor = .systemRed
+            listenLabel.stringValue = "Kurulum tamamlanamadı. Son mesaj: \(last). İnternet bağlantını kontrol edip tekrar dene."
         }
     }
 

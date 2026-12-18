@@ -1,7 +1,9 @@
+import AVFoundation
 import AppKit
 import AtlasCore
 
 /// Connects the microphone, the voice and the conversation to the chat window.
+/// Uses local Whisper when installed, otherwise Apple Speech.
 @MainActor
 final class VoiceController {
     static var piperBase: URL {
@@ -9,67 +11,82 @@ final class VoiceController {
             .appendingPathComponent("ATLAS/piper")
     }
 
-    let listener = SpeechListener()
     let speaker: PiperSpeaker
+    let whisper: WhisperServer
     var onStateChange: (() -> Void)?
     private(set) var listeningMode = false
 
+    private let appleListener = SpeechListener()
+    private let whisperListener: WhisperListener
     private let chat: ChatWindowController
     private let conversation: () -> Conversation?
-    private var loop: VoiceLoop!
+    private var loop: VoiceLoop?
+    private var listener: Listener?
 
     init(settings: Settings, chat: ChatWindowController, conversation: @escaping () -> Conversation?) {
         self.chat = chat
         self.conversation = conversation
-        speaker = PiperSpeaker(paths: PiperPaths(base: Self.piperBase), settings: settings)
+        let paths = PiperPaths(base: Self.piperBase)
+        speaker = PiperSpeaker(paths: paths, settings: settings)
+        whisper = WhisperServer(paths: paths, settings: settings)
+        whisperListener = WhisperListener(server: whisper)
         speaker.onFallback = { [weak chat] message in chat?.append("BİLGİ", message) }
-        listener.onPartial = { [weak chat] text in chat?.setStatus("Dinliyorum: \(text)") }
-        loop = VoiceLoop(
-            listener: listener,
-            speaker: speaker,
-            respond: { [weak self] text in
-                guard let conversation = self?.conversation() else { throw AtlasError.missingKey }
-                return try await conversation.send(text, spoken: true)
-            },
-            onEvent: { [weak self] event in self?.handle(event) })
+        appleListener.onPartial = { [weak chat] text in chat?.setStatus("Dinliyorum: \(text)") }
+        whisperListener.onTranscribing = { [weak chat] in chat?.setStatus("Anlıyorum…") }
     }
 
-    var isActive: Bool { loop.isRunning }
+    var isActive: Bool { loop?.isRunning ?? false }
 
     /// ⌥Space and the mic button: start a conversation, or stop whatever is running.
     func toggleTalk() {
-        if loop.isRunning {
+        if isActive {
             stopAll()
             return
         }
         Task {
-            guard await prepare() else { return }
+            guard let loop = await prepare() else { return }
             await loop.runConversation(firstCommand: nil)
+            finished()
         }
     }
 
     func toggleListeningMode() {
-        if loop.isRunning {
+        if isActive {
             stopAll()
             return
         }
-        Task {
-            guard await prepare() else { return }
-            listeningMode = true
-            onStateChange?()
-            let onDevice = listener.isOnDevice
+        Task { await startListeningMode() }
+    }
+
+    /// Called at launch when "ATLAS açılınca dinlemeye başla" is on and Whisper is installed.
+    func autoStart() {
+        guard !isActive, whisper.isInstalled, conversation() != nil else { return }
+        Task { await startListeningMode() }
+    }
+
+    private func startListeningMode() async {
+        guard let loop = await prepare() else { return }
+        let local = listener === whisperListener
+        listeningMode = true
+        onStateChange?()
+        if local {
+            chat.append("BİLGİ", "Dinliyorum. \"Atlas\" diye seslenmen yeterli. (Whisper, Mac'in içinde; süre sınırı yok.)")
+        } else {
+            let onDevice = appleListener.isOnDevice
             chat.append("BİLGİ", onDevice
                 ? "Dinleme modu açık. \"Atlas\" diye seslenmen yeterli."
-                : "Dinleme modu 10 dakika açık kalacak. Bu Mac'te konuşma tanıma Apple'ın sunucularında yapıldığı için süre sınırlı. \"Atlas\" diye seslenmen yeterli.")
-            await loop.runListeningMode(until: onDevice ? nil : Date().addingTimeInterval(600))
-            listeningMode = false
-            onStateChange?()
-            chat.setStatus("Hazır")
+                : "Dinleme modu 10 dakika açık kalacak, çünkü konuşma tanıma Apple'ın sunucularında yapılıyor. Süresiz ve daha doğru dinleme için Ayarlar → Dinleme → Dinlemeyi Kur.")
         }
+        chat.setStatus("Dinleme modu: \"Atlas\" de")
+        await loop.runListeningMode(until: local || appleListener.isOnDevice ? nil : Date().addingTimeInterval(600))
+        listeningMode = false
+        onStateChange?()
+        finished()
     }
 
     func stopAll() {
-        loop.cancel()
+        loop?.cancel()
+        listener?.stop()
         chat.setStatus("Hazır")
     }
 
@@ -77,20 +94,59 @@ final class VoiceController {
         Task { await speaker.speak("Merhaba, ben ATLAS. Seni duyuyorum.") }
     }
 
-    private func prepare() async -> Bool {
+    func shutdown() {
+        stopAll()
+        speaker.shutdown()
+        whisper.shutdown()
+    }
+
+    private func finished() {
+        listener?.stop()
+        chat.setStatus("Hazır")
+    }
+
+    /// Picks the listener, checks permissions and builds a fresh loop. nil when something is missing.
+    private func prepare() async -> VoiceLoop? {
         guard conversation() != nil else {
             chat.append("BİLGİ", AtlasError.missingKey.turkishMessage)
-            return false
+            return nil
         }
-        if let problem = await SpeechListener.requestPermissions() {
-            chat.append("BİLGİ", problem)
-            return false
+
+        var chosen: Listener = appleListener
+        if whisper.isInstalled {
+            guard await AVCaptureDevice.requestAccess(for: .audio) else {
+                chat.append("BİLGİ", "Mikrofon izni yok. Sistem Ayarları → Gizlilik ve Güvenlik → Mikrofon bölümünden ATLAS'a izin ver.")
+                return nil
+            }
+            chat.setStatus("Dinleme hazırlanıyor…")
+            if await whisper.ensureRunning() {
+                chosen = whisperListener
+            } else {
+                chat.append("BİLGİ", "Whisper başlatılamadı, şimdilik Apple'ın konuşma tanımasını kullanıyorum. Ayarlar → Dinleme → Dinlemeyi Kur ile yeniden kurabilirsin.")
+            }
         }
-        guard listener.isAvailable else {
-            chat.append("BİLGİ", "Bu Mac'te Türkçe konuşma tanıma şu an kullanılamıyor. İnternet bağlantını kontrol edip tekrar dene.")
-            return false
+        if chosen === appleListener {
+            if let problem = await SpeechListener.requestPermissions() {
+                chat.append("BİLGİ", problem)
+                return nil
+            }
+            guard appleListener.isAvailable else {
+                chat.append("BİLGİ", "Bu Mac'te Türkçe konuşma tanıma şu an kullanılamıyor. İnternet bağlantını kontrol edip tekrar dene.")
+                return nil
+            }
         }
-        return true
+
+        listener = chosen
+        let loop = VoiceLoop(
+            listener: chosen,
+            speaker: speaker,
+            respond: { [weak self] text in
+                guard let conversation = self?.conversation() else { throw AtlasError.missingKey }
+                return try await conversation.send(text, spoken: true)
+            },
+            onEvent: { [weak self] event in self?.handle(event) })
+        self.loop = loop
+        return loop
     }
 
     private func handle(_ event: VoiceEvent) {

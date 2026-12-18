@@ -31,6 +31,16 @@ public final class Settings {
         set { defaults.set(newValue.rawValue, forKey: "speed") }
     }
 
+    public var whisperModel: WhisperModel {
+        get { defaults.string(forKey: "whisperModel").flatMap(WhisperModel.init(rawValue:)) ?? .turbo }
+        set { defaults.set(newValue.rawValue, forKey: "whisperModel") }
+    }
+
+    public var listenOnLaunch: Bool {
+        get { defaults.object(forKey: "listenOnLaunch") as? Bool ?? true }
+        set { defaults.set(newValue, forKey: "listenOnLaunch") }
+    }
+
     public var apiKey: String? { secrets.read() }
     public var hasKey: Bool { !(apiKey ?? "").isEmpty }
 

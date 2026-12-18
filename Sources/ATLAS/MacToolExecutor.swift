@@ -20,6 +20,7 @@ final class MacToolExecutor: ToolExecutor {
         switch name {
         case "uygulama_ac": return await openApp(input)
         case "muzik": return music(input)
+        case "muzik_kutuphane": return library(input)
         case "ses_duzeyi": return volume(input)
         case "zamanlayici_kur": return startTimer(input)
         case "zamanlayici_durum": return .ok(timers.status())
@@ -86,6 +87,9 @@ final class MacToolExecutor: ToolExecutor {
 
         switch action {
         case "cal":
+            if let playlist = ToolArgs.string(input, "playlist") {
+                return playPlaylist(playlist, nowPlaying: nowPlaying)
+            }
             if let query = ToolArgs.string(input, "sorgu") {
                 return playQuery(query, app: app, shown: shown, nowPlaying: nowPlaying)
             }
@@ -113,6 +117,51 @@ final class MacToolExecutor: ToolExecutor {
             }
         default:
             return .error("Bilinmeyen müzik işlemi: \(action)")
+        }
+    }
+
+    private func playPlaylist(_ name: String, nowPlaying: String) -> ToolOutcome {
+        let script = """
+        tell application "Music"
+        set matches to (every user playlist whose name contains \(ToolArgs.appleScriptString(name)))
+        if matches is {} then return "YOK"
+        play item 1 of matches
+        delay 1
+        \(nowPlaying)
+        end tell
+        """
+        switch appleScript(script, app: "Müzik") {
+        case .success("YOK"): return .error("\"\(name)\" adında bir playlist bulamadım.")
+        case .success(let track) where !track.isEmpty: return .ok("\"\(name)\" playlist'i çalıyor: \(track)")
+        case .success: return .error("\"\(name)\" playlist'i bulundu ama çalmaya başlamadı; boş olabilir.")
+        case .failure(let message): return .error(message)
+        }
+    }
+
+    private func library(_ input: JSONValue) -> ToolOutcome {
+        guard let content = ToolArgs.string(input, "icerik") else { return .error("Ne listeleyeceğim söylenmedi.") }
+        let body: String
+        if content == "playlistler" {
+            body = "set found to name of every user playlist"
+        } else if let genre = ToolArgs.string(input, "tarz") {
+            body = "set found to artist of (every track of library playlist 1 whose genre contains \(ToolArgs.appleScriptString(genre)))"
+        } else {
+            body = "set found to artist of every track of library playlist 1"
+        }
+        let script = "tell application \"Music\"\n\(body)\nset AppleScript's text item delimiters to linefeed\nreturn found as text\nend tell"
+        switch appleScript(script, app: "Müzik") {
+        case .failure(let message):
+            return .error(message)
+        case .success(let text):
+            var seen = Set<String>()
+            let names = text.split(whereSeparator: \.isNewline).map { $0.trimmingCharacters(in: .whitespaces) }
+                .filter { !$0.isEmpty && seen.insert($0.lowercased()).inserted }
+            guard !names.isEmpty else {
+                return .ok(content == "playlistler" ? "Müzik'te hiç playlist yok." : "Kütüphanede bu türde sanatçı bulamadım.")
+            }
+            let shown = names.prefix(40).joined(separator: ", ")
+            let more = names.count > 40 ? " (toplam \(names.count), ilk 40'ı)" : ""
+            return .ok((content == "playlistler" ? "Playlist'ler" : "Sanatçılar") + more + ": " + shown)
         }
     }
 

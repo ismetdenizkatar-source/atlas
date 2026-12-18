@@ -26,6 +26,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             self?.voice.speaker.shutdown()
             self?.voice.speaker.resetNotice()
         }
+        settingsWindow.onListenChanged = { [weak self] in
+            guard let self else { return }
+            self.voice.stopAll()
+            self.voice.whisper.shutdown()
+            if self.settings.listenOnLaunch { self.voice.autoStart() }
+        }
         voice.onStateChange = { [weak self] in
             self?.listeningItem?.state = (self?.voice.listeningMode ?? false) ? .on : .off
         }
@@ -44,6 +50,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         rebuildConversation()
         if settings.hasKey { openChat() } else { openSettings() }
+        if settings.listenOnLaunch { voice.autoStart() }
     }
 
     private func rebuildConversation() {
@@ -147,8 +154,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationWillTerminate(_ notification: Notification) {
-        voice.stopAll()
-        voice.speaker.shutdown()
+        voice.shutdown()
     }
 
     @objc func openSettings() {

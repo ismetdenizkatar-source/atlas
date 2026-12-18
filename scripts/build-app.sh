@@ -14,7 +14,8 @@ cp Resources/Info.plist "$app/Contents/Info.plist"
 if [ -n "${ATLAS_BUILD:-}" ]; then
   /usr/libexec/PlistBuddy -c "Set :CFBundleVersion $ATLAS_BUILD" "$app/Contents/Info.plist"
 fi
-cp Resources/setup-voice.sh "$app/Contents/Resources/setup-voice.sh"
+cp Resources/setup-voice.sh Resources/setup-listen.sh Resources/atlas_whisper.py "$app/Contents/Resources/"
+chmod +x "$app/Contents/Resources/setup-listen.sh"
 chmod +x "$app/Contents/Resources/setup-voice.sh"
 
 codesign --force --sign - --identifier com.bruperlabs.atlas "$app"
