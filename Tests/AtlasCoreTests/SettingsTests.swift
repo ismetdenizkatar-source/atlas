@@ -60,12 +60,19 @@ final class VoiceSettingsTests: XCTestCase {
         let defaults = UserDefaults(suiteName: suite)!
         defer { defaults.removePersistentDomain(forName: suite) }
         let settings = Settings(defaults: defaults, secrets: MemorySecretStore())
-        XCTAssertEqual(settings.voice, .fahrettin)
+        XCTAssertEqual(settings.voice, .dfki)
         XCTAssertEqual(settings.speed, .normal)
-        settings.voice = .dfki
         settings.speed = .fast
         let again = Settings(defaults: defaults, secrets: MemorySecretStore())
         XCTAssertEqual(again.voice, .dfki)
         XCTAssertEqual(again.speed, .fast)
+    }
+
+    func testRemovedVoiceFallsBackToDFKI() {
+        let suite = "atlas-voice-\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        defaults.set("tr_TR-fahrettin-medium", forKey: "voice") // saved by 2.0.0-m2
+        XCTAssertEqual(Settings(defaults: defaults, secrets: MemorySecretStore()).voice, .dfki)
     }
 }
