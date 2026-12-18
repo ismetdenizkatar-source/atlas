@@ -1,0 +1,118 @@
+import XCTest
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
+@testable import AtlasCore
+
+final class TranscriptFilterTests: XCTestCase {
+    func testHallucinationsDropped() {
+        for junk in ["Altyazı M.K.", " altyazı: deneme ", "İzlediğiniz için teşekkürler.", "Abone olmayı unutmayın!",
+                     "Thanks for watching!", "...", "♪ ♪", "", "  "] {
+            XCTAssertNil(TranscriptFilter.clean(junk), junk)
+        }
+    }
+
+    func testRealSpeechKept() {
+        XCTAssertEqual(TranscriptFilter.clean("  Atlas, Johnny Cash'ten Hurt'ü çal. "), "Atlas, Johnny Cash'ten Hurt'ü çal.")
+        XCTAssertEqual(TranscriptFilter.clean("Teşekkürler."), "Teşekkürler.")
+    }
+}
+
+final class VoiceActivityTests: XCTestCase {
+    private func run(_ steps: [(Float, Int)], _ activity: inout VoiceActivity) -> [VoiceActivity.Event] {
+        var events: [VoiceActivity.Event] = []
+        for (rms, count) in steps {
+            for _ in 0..<count {
+                let event = activity.feed(rms: rms, duration: 0.05)
+                if event != .none { events.append(event) }
+            }
+        }
+        return events
+    }
+
+    func testSpeechStartsAndEndsAfterSilence() {
+        var activity = VoiceActivity()
+        let events = run([(0.003, 20), (0.08, 20), (0.003, 20)], &activity)
+        XCTAssertEqual(events, [.started, .ended])
+    }
+
+    func testShortPauseDoesNotEnd() {
+        var activity = VoiceActivity()
+        let events = run([(0.003, 10), (0.08, 10), (0.003, 6), (0.08, 10), (0.003, 20)], &activity)
+        XCTAssertEqual(events, [.started, .ended])
+    }
+
+    func testClickIsNotSpeech() {
+        var activity = VoiceActivity()
+        XCTAssertEqual(run([(0.003, 10), (0.2, 1), (0.003, 30)], &activity), [])
+    }
+
+    func testNoisyRoomRaisesThreshold() {
+        var activity = VoiceActivity()
+        // A steady fan at 0.02 becomes the noise floor; it must not count as speech.
+        XCTAssertEqual(run([(0.02, 200)], &activity), [])
+        XCTAssertEqual(run([(0.12, 10), (0.02, 30)], &activity), [.started, .ended])
+    }
+
+    func testLongSpeechIsCut() {
+        var activity = VoiceActivity()
+        let events = run([(0.08, 500)], &activity)
+        XCTAssertEqual(events.first, .started)
+        XCTAssertTrue(events.contains(.ended))
+    }
+}
+
+final class WhisperIOTests: XCTestCase {
+    func testWAVHeader() {
+        let wav = WAVEncoder.pcm16(samples: [0, 1, -1, 2], sampleRate: 16000)
+        XCTAssertEqual(wav.count, 44 + 8)
+        XCTAssertEqual(String(decoding: wav[0..<4], as: UTF8.self), "RIFF")
+        XCTAssertEqual(String(decoding: wav[8..<12], as: UTF8.self), "WAVE")
+        let rate = wav[24..<28].enumerated().reduce(0) { $0 | (Int($1.element) << (8 * $1.offset)) }
+        XCTAssertEqual(rate, 16000)
+        let samples = stride(from: 44, to: 52, by: 2).map { Int16(bitPattern: UInt16(wav[$0]) | UInt16(wav[$0 + 1]) << 8) }
+        XCTAssertEqual(samples, [0, 32767, -32767, 32767])
+    }
+
+    func testTranscribeRequestAndParse() {
+        let request = WhisperRequest.transcribe(wav: Data([1, 2, 3]), port: 5592)
+        XCTAssertEqual(request.httpMethod, "POST")
+        XCTAssertEqual(request.url?.absoluteString, "http://127.0.0.1:5592/transcribe")
+        XCTAssertEqual(request.httpBody, Data([1, 2, 3]))
+        XCTAssertEqual(WhisperRequest.parse(Data(#"{"text":" Atlas, saat kaç? "}"#.utf8)), "Atlas, saat kaç?")
+        XCTAssertNil(WhisperRequest.parse(Data("oops".utf8)))
+    }
+
+    func testModelsAndMarker() {
+        XCTAssertEqual(WhisperModel.turbo.repo, "mlx-community/whisper-large-v3-turbo")
+        XCTAssertEqual(WhisperModel.small.repo, "mlx-community/whisper-small-mlx")
+        let paths = PiperPaths(base: URL(fileURLWithPath: "/b"))
+        XCTAssertEqual(paths.whisperMarker(.turbo).path, "/b/whisper-turbo.ok")
+        XCTAssertTrue(paths.isWhisperInstalled(.turbo, fileExists: { ["/b/venv/bin/python", "/b/whisper-turbo.ok"].contains($0) }))
+        XCTAssertFalse(paths.isWhisperInstalled(.small, fileExists: { ["/b/venv/bin/python", "/b/whisper-turbo.ok"].contains($0) }))
+        XCTAssertEqual(paths.hfHome.path, "/b/hf")
+    }
+
+    func testListenSettings() {
+        let suite = "atlas-listen-\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let settings = Settings(defaults: defaults, secrets: MemorySecretStore())
+        XCTAssertEqual(settings.whisperModel, .turbo)
+        XCTAssertTrue(settings.listenOnLaunch)
+        settings.whisperModel = .small
+        settings.listenOnLaunch = false
+        let again = Settings(defaults: defaults, secrets: MemorySecretStore())
+        XCTAssertEqual(again.whisperModel, .small)
+        XCTAssertFalse(again.listenOnLaunch)
+    }
+
+    func testMusicLibraryTool() {
+        let tools = ToolCatalog.definitions(timeZone: .current, includeExpert: false)
+        let library = tools.first { $0["name"]?.stringValue == "muzik_kutuphane" }
+        XCTAssertNotNil(library?["input_schema"]?["properties"]?["icerik"])
+        XCTAssertTrue(ToolCatalog.names.contains("muzik_kutuphane"))
+        let music = tools.first { $0["name"]?.stringValue == "muzik" }
+        XCTAssertNotNil(music?["input_schema"]?["properties"]?["playlist"])
+    }
+}
