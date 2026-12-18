@@ -26,11 +26,11 @@ func endResponse(_ text: String) -> String {
 
 @MainActor
 final class ToolLoopTests: XCTestCase {
-    private func make(_ responses: [String], executor: FakeExecutor = FakeExecutor(),
+    private func make(_ responses: [String], executor: FakeExecutor? = nil,
                       reported: ((String, String) -> Void)? = nil) -> (Conversation, FakeTransport) {
         let transport = FakeTransport(responses.map { (200, $0) })
         let conversation = Conversation(client: ClaudeClient(apiKey: "k", transport: transport), userName: nil,
-                                        tools: executor, onToolUse: reported)
+                                        tools: executor ?? FakeExecutor(), onToolUse: reported)
         return (conversation, transport)
     }
 
