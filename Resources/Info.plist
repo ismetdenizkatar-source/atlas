@@ -17,7 +17,7 @@
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>
-	<string>2.0.0-m5</string>
+	<string>2.0.0-m6</string>
 	<key>CFBundleVersion</key>
 	<string>300</string>
 	<key>LSMinimumSystemVersion</key>
@@ -35,7 +35,7 @@
 	<key>NSSpeechRecognitionUsageDescription</key>
 	<string>ATLAS söylediklerini yazıya çevirmek için Apple'ın konuşma tanımasını kullanır.</string>
 	<key>NSAppleEventsUsageDescription</key>
-	<string>ATLAS müziği ve ses düzeyini yönetebilmek için Müzik ve Spotify uygulamalarına komut gönderir.</string>
+	<string>ATLAS sekme, medya ve ses kontrolü için Brave, Müzik ve Spotify uygulamalarına komut gönderir.</string>
 	<key>NSHumanReadableCopyright</key>
 	<string>ATLAS · BruPer Labs</string>
 </dict>

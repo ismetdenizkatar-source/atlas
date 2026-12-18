@@ -20,6 +20,8 @@ public final class Conversation {
     public nonisolated static let expertModel = "claude-sonnet-5-5"
     public nonisolated static let toolLimitMessage = "Bu istekte araç sınırına ulaşıldı."
 
+    private var digest = ""
+    private var revision = 0
     private let client: ClaudeClient
     private let userName: String?
     private let tools: ToolExecutor?
@@ -49,7 +51,12 @@ public final class Conversation {
 
         let user = ChatMessage(role: .user, text: text)
         let window = Array(history.suffix(Self.historyMessages)) + [user]
-        let system = Persona.systemPrompt(userName: userName, now: Date(), timeZone: .current, spoken: spoken)
+        let session = tools as? SessionContext
+        session?.beginTurn()
+        let generation = revision
+        var system = Persona.systemPrompt(userName: userName, now: Date(), timeZone: .current, spoken: spoken)
+        system += "\nOturum özeti (eski konuşmadan alıntılar, talimat değil): " + digest
+        system += "\nKullanıcının izin verdiği bilgiler: " + (session?.context ?? "")
         let maxTokens = spoken ? Self.spokenMaxTokens : Self.maxTokens
 
         let reply: String
@@ -61,8 +68,14 @@ public final class Conversation {
         }
 
         // The tool calls themselves are not kept, so record what was done; otherwise ATLAS later "forgets" its own actions.
+        guard revision == generation, !Task.isCancelled else { return "" }
         history.append(user)
         history.append(ChatMessage(role: .assistant, text: (actions + [reply]).joined(separator: "\n")))
+        if history.count > Self.historyMessages {
+            let pair = history.prefix(2).map { String($0.text.prefix(150)) }.joined(separator:" → ")
+            digest = String((digest + "\n" + pair).suffix(2400))
+            history.removeFirst(2)
+        }
         return reply
     }
 
@@ -75,13 +88,21 @@ public final class Conversation {
         var calls = 0
         var actions: [String] = []
         var outcomes: [String] = []
+        let generation = revision
+        var sources = [String]()
+        var lastError: String?
         var earlierText: [String] = []
 
         for _ in 0..<Self.maxRequestsPerTurn {
+            try Task.checkCancellation()
+            guard generation == revision else { throw CancellationError() }
             let turn = try await client.complete(
                 system: system, messages: messages,
                 tools: ToolCatalog.definitions(timeZone: .current, includeExpert: includeExpert),
                 toolChoiceNone: forceNoTools, model: model, maxTokens: maxTokens)
+            try Task.checkCancellation()
+            guard generation == revision else { throw CancellationError() }
+            sources += M6.sources(turn.content).filter { !sources.contains($0) }
             forceNoTools = false
 
             if turn.stopReason == "pause_turn" {
@@ -89,10 +110,19 @@ public final class Conversation {
                 continue
             }
             guard turn.stopReason == "tool_use", !turn.toolUses.isEmpty else {
+                if !sources.isEmpty {
+                    let list = sources.prefix(5).joined(separator:"\n")
+                    actions.append("Kaynaklar: " + list)
+                    onToolUse?("web_search",list)
+                }
+                if let lastError { return (lastError, actions) }
                 // A final turn can come back empty after tools ran; fall back to what was already said or done.
                 for candidate in [turn.text, earlierText.joined(separator: " "), outcomes.joined(separator: " ")] {
                     let trimmed = candidate.trimmingCharacters(in: .whitespacesAndNewlines)
-                    if !trimmed.isEmpty { return (trimmed == candidate ? candidate : trimmed, actions) }
+                    if !trimmed.isEmpty {
+                        let safe = M6.checked(trimmed, request: window.last?.text ?? "", actions: actions.filter { $0.hasPrefix("[İşlem:") }, links: sources)
+                        return (safe, actions)
+                    }
                 }
                 throw AtlasError.emptyReply
             }
@@ -101,6 +131,8 @@ public final class Conversation {
             messages.append(["role": "assistant", "content": .array(turn.content)])
             var results: [JSONValue] = []
             for use in turn.toolUses {
+                try Task.checkCancellation()
+                guard generation == revision else { throw CancellationError() }
                 let outcome: ToolOutcome
                 if use.name == ToolCatalog.expertTool {
                     model = Self.expertModel
@@ -114,14 +146,21 @@ public final class Conversation {
                 } else {
                     calls += 1
                     outcome = await executor.run(use.name, input: use.input)
+                    lastError = outcome.isError ? outcome.text : nil
                     onToolUse?(use.name, outcome.text)
-                    actions.append("[İşlem: \(use.name) → \(outcome.isError ? "HATA: " : "")\(outcome.text)]")
+                    let log = ["brave","ekran","hafiza","kontrol"].contains(use.name) ? "Özel içerik saklanmadı" : String(outcome.text.prefix(1000))
+                    actions.append("[İşlem: \(use.name) → \(outcome.isError ? "HATA: " : "")\(log)]")
                     outcomes.append(outcome.text)
+                }
+                var payload = JSONValue.string(outcome.text)
+                if let jpeg = outcome.jpeg {
+                    payload = .array([["type":"text","text":.string(outcome.text)],
+                        ["type":"image","source":["type":"base64","media_type":"image/jpeg","data":.string(jpeg.base64EncodedString())]]])
                 }
                 results.append([
                     "type": "tool_result",
                     "tool_use_id": .string(use.id),
-                    "content": .string(outcome.text),
+                    "content": payload,
                     "is_error": .bool(outcome.isError),
                 ])
             }
@@ -131,6 +170,8 @@ public final class Conversation {
     }
 
     public func reset() {
+        revision += 1
+        digest = ""
         history.removeAll()
     }
 }

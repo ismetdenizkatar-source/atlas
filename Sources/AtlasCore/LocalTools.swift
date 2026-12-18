@@ -161,7 +161,7 @@ public enum ToolArgs {
 
     public static func int(_ input: JSONValue, _ key: String, range: ClosedRange<Int>) -> Int? {
         guard let value = input[key]?.doubleValue else { return nil }
-        let rounded = Int(value.rounded())
+        guard let rounded = Int(exactly: value.rounded()) else { return nil }
         return range.contains(rounded) ? rounded : nil
     }
 
