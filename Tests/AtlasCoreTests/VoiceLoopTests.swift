@@ -1,6 +1,7 @@
 import XCTest
 @testable import AtlasCore
 
+@MainActor
 final class FakeListener: Listener {
     var script: [String?]
     var timeouts: [TimeInterval] = []
@@ -14,6 +15,7 @@ final class FakeListener: Listener {
     func stop() { stopped = true }
 }
 
+@MainActor
 final class FakeSpeaker: Speaker {
     var spoken: [String] = []
     var stopped = false

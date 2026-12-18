@@ -11,6 +11,8 @@ rm -rf build
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 cp "$bin" "$app/Contents/MacOS/ATLAS"
 cp Resources/Info.plist "$app/Contents/Info.plist"
+cp Resources/setup-voice.sh "$app/Contents/Resources/setup-voice.sh"
+chmod +x "$app/Contents/Resources/setup-voice.sh"
 
 codesign --force --sign - --identifier com.bruperlabs.atlas "$app"
 codesign --verify --strict --verbose=2 "$app"

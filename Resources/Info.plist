@@ -17,9 +17,9 @@
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>
-	<string>2.0.0-m1</string>
+	<string>2.0.0-m2</string>
 	<key>CFBundleVersion</key>
-	<string>200</string>
+	<string>201</string>
 	<key>LSMinimumSystemVersion</key>
 	<string>13.0</string>
 	<key>LSUIElement</key>
@@ -30,6 +30,10 @@
 	<true/>
 	<key>NSPrincipalClass</key>
 	<string>NSApplication</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>ATLAS seninle konuşabilmek için mikrofonu kullanır. Ses kaydı dosyaya yazılmaz.</string>
+	<key>NSSpeechRecognitionUsageDescription</key>
+	<string>ATLAS söylediklerini yazıya çevirmek için Apple'ın konuşma tanımasını kullanır.</string>
 	<key>NSHumanReadableCopyright</key>
 	<string>ATLAS · BruPer Labs</string>
 </dict>

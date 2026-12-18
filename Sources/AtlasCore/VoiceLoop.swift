@@ -1,12 +1,14 @@
 import Foundation
 
 /// Something that hears one utterance: returns it after a pause, or nil if nothing was said in time.
+@MainActor
 public protocol Listener: AnyObject {
     func listen(timeout: TimeInterval) async -> String?
     func stop()
 }
 
 /// Something that says text out loud and returns when it has finished.
+@MainActor
 public protocol Speaker: AnyObject {
     func speak(_ text: String) async
     func stop()

@@ -7,6 +7,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private let settings = Settings(defaults: .standard, secrets: KeychainSecretStore())
     private lazy var chat = ChatWindowController()
     private lazy var settingsWindow = SettingsWindowController(settings: settings)
+    private lazy var voice = VoiceController(settings: settings, chat: chat, conversation: { [weak self] in self?.chat.conversation })
+    private var hotKey: HotKey?
+    private var listeningItem: NSMenuItem?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         buildMainMenu()
@@ -15,6 +18,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         settingsWindow.onChange = { [weak self] in self?.rebuildConversation() }
         settingsWindow.onConnected = { [weak self] in self?.openChat() }
         chat.onNeedSettings = { [weak self] in self?.openSettings() }
+        chat.onTalk = { [weak self] in self?.voice.toggleTalk() }
+        settingsWindow.onTestVoice = { [weak self] in self?.voice.testVoice() }
+        settingsWindow.onVoiceInstalled = { [weak self] in
+            self?.voice.speaker.shutdown()
+            self?.voice.speaker.resetNotice()
+        }
+        voice.onStateChange = { [weak self] in
+            self?.listeningItem?.state = (self?.voice.listeningMode ?? false) ? .on : .off
+        }
+        hotKey = HotKey { [weak self] in
+            self?.openChat()
+            self?.voice.toggleTalk()
+        }
 
         rebuildConversation()
         if settings.hasKey { openChat() } else { openSettings() }
@@ -42,6 +58,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let menu = NSMenu()
         menu.addItem(item("ATLAS'ı Aç", #selector(openChat), ""))
         menu.addItem(item("Yeni Sohbet", #selector(newChat), ""))
+        menu.addItem(.separator())
+        menu.addItem(item("Konuş (⌥Space)", #selector(talk), ""))
+        let listening = item("Dinleme Modu (\"Atlas\")", #selector(toggleListening), "")
+        listeningItem = listening
+        menu.addItem(listening)
+        menu.addItem(.separator())
         menu.addItem(item("Ayarlar…", #selector(openSettings), ","))
         menu.addItem(.separator())
         menu.addItem(NSMenuItem(title: "ATLAS'tan Çık", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q"))
@@ -95,6 +117,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     @objc func newChat() {
         chat.newConversation()
         openChat()
+    }
+
+    @objc func talk() {
+        openChat()
+        voice.toggleTalk()
+    }
+
+    @objc func toggleListening() {
+        voice.toggleListeningMode()
+    }
+
+    func applicationWillTerminate(_ notification: Notification) {
+        voice.stopAll()
+        voice.speaker.shutdown()
     }
 
     @objc func openSettings() {

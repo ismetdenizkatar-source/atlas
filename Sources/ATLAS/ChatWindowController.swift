@@ -6,11 +6,13 @@ import AtlasCore
 final class ChatWindowController: NSWindowController {
     var conversation: Conversation?
     var onNeedSettings: (() -> Void)?
+    var onTalk: (() -> Void)?
 
     private let scroll = NSTextView.scrollableTextView()
     private var transcript: NSTextView { scroll.documentView as! NSTextView }
     private let input = NSTextField()
     private let sendButton = NSButton(title: "Gönder", target: nil, action: nil)
+    private let micButton = NSButton(title: "🎤 Konuş", target: nil, action: nil)
     private let linkButton = NSButton(title: "Sayfayı aç", target: nil, action: nil)
     private let statusLabel = NSTextField(labelWithString: "Hazır")
     private var pendingLink: URL?
@@ -45,6 +47,10 @@ final class ChatWindowController: NSWindowController {
         sendButton.target = self
         sendButton.action = #selector(send)
         sendButton.bezelStyle = .rounded
+        micButton.target = self
+        micButton.action = #selector(talk)
+        micButton.bezelStyle = .rounded
+        micButton.toolTip = "Sesle konuş (⌥Space)"
         linkButton.target = self
         linkButton.action = #selector(openLink)
         linkButton.bezelStyle = .rounded
@@ -52,7 +58,7 @@ final class ChatWindowController: NSWindowController {
         statusLabel.font = .systemFont(ofSize: 11)
         statusLabel.textColor = .secondaryLabelColor
 
-        let inputRow = NSStackView(views: [input, sendButton])
+        let inputRow = NSStackView(views: [input, sendButton, micButton])
         inputRow.orientation = .horizontal
         inputRow.spacing = 8
 
@@ -77,6 +83,10 @@ final class ChatWindowController: NSWindowController {
             bottom.bottomAnchor.constraint(equalTo: content.bottomAnchor, constant: -10),
             inputRow.widthAnchor.constraint(equalTo: bottom.widthAnchor),
         ])
+    }
+
+    func setStatus(_ text: String) {
+        statusLabel.stringValue = text
     }
 
     func focusInput() {
@@ -153,6 +163,10 @@ final class ChatWindowController: NSWindowController {
                 }
             }
         }
+    }
+
+    @objc private func talk() {
+        onTalk?()
     }
 
     @objc private func openLink() {

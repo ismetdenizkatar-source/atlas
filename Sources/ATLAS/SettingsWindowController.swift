@@ -6,6 +6,8 @@ import AtlasCore
 final class SettingsWindowController: NSWindowController {
     var onChange: (() -> Void)?
     var onConnected: (() -> Void)?
+    var onTestVoice: (() -> Void)?
+    var onVoiceInstalled: (() -> Void)?
 
     private let settings: Settings
     private let nameField = NSTextField()
@@ -13,11 +15,17 @@ final class SettingsWindowController: NSWindowController {
     private let keyState = NSTextField(labelWithString: "")
     private let result = NSTextField(wrappingLabelWithString: "")
     private let saveButton = NSButton(title: "Kaydet ve Dene", target: nil, action: nil)
+    private let voicePopup = NSPopUpButton()
+    private let speedPopup = NSPopUpButton()
+    private let installButton = NSButton(title: "Sesi Kur", target: nil, action: nil)
+    private let installLabel = NSTextField(wrappingLabelWithString: "")
+    private var installer: Process?
+    private var lastInstallLine = ""
 
     init(settings: Settings) {
         self.settings = settings
         let window = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 420, height: 300),
+            contentRect: NSRect(x: 0, y: 0, width: 440, height: 540),
             styleMask: [.titled, .closable],
             backing: .buffered, defer: false)
         window.title = "ATLAS Ayarları"
@@ -59,16 +67,35 @@ final class SettingsWindowController: NSWindowController {
         let links = NSStackView(views: [button("Anahtar oluştur", #selector(openKeys)), button("Bakiye", #selector(openBilling))])
         links.spacing = 8
 
-        let stack = NSStackView(views: [label("Adın"), nameField, label("Claude anahtarı"), keyField, keyState, actions, links, result])
+        voicePopup.addItems(withTitles: VoiceChoice.allCases.map(\.displayName))
+        voicePopup.target = self
+        voicePopup.action = #selector(voiceChanged)
+        speedPopup.addItems(withTitles: VoiceSpeed.allCases.map(\.displayName))
+        speedPopup.target = self
+        speedPopup.action = #selector(voiceChanged)
+        installButton.target = self
+        installButton.action = #selector(installVoice)
+        installButton.bezelStyle = .rounded
+        installLabel.font = .systemFont(ofSize: 11)
+        installLabel.textColor = .secondaryLabelColor
+
+        let voiceRow = NSStackView(views: [NSTextField(labelWithString: "Ses:"), voicePopup, NSTextField(labelWithString: "Hız:"), speedPopup])
+        voiceRow.spacing = 8
+        let voiceButtons = NSStackView(views: [installButton, button("Sesi Dene", #selector(testVoice))])
+        voiceButtons.spacing = 8
+
+        let stack = NSStackView(views: [label("Adın"), nameField, label("Claude anahtarı"), keyField, keyState, actions, links, result,
+                                        label("Ses"), voiceRow, voiceButtons, installLabel])
         stack.orientation = .vertical
         stack.alignment = .leading
         stack.spacing = 6
         stack.setCustomSpacing(14, after: nameField)
         stack.setCustomSpacing(14, after: keyState)
+        stack.setCustomSpacing(18, after: result)
         stack.translatesAutoresizingMaskIntoConstraints = false
         content.addSubview(stack)
 
-        for field in [nameField, keyField, result] {
+        for field in [nameField, keyField, result, installLabel] {
             field.translatesAutoresizingMaskIntoConstraints = false
             field.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
         }
@@ -85,6 +112,15 @@ final class SettingsWindowController: NSWindowController {
         keyField.stringValue = ""
         keyState.stringValue = settings.hasKey ? "Kayıtlı ✓ (değiştirmek için yenisini yapıştır)" : "Henüz anahtar yok"
         result.stringValue = ""
+        voicePopup.selectItem(at: VoiceChoice.allCases.firstIndex(of: settings.voice) ?? 0)
+        speedPopup.selectItem(at: VoiceSpeed.allCases.firstIndex(of: settings.speed) ?? 1)
+        if installer == nil {
+            let installed = PiperPaths(base: VoiceController.piperBase).isInstalled(fileExists: FileManager.default.fileExists(atPath:))
+            installButton.title = installed ? "Sesi Yeniden Kur" : "Sesi Kur"
+            installLabel.stringValue = installed
+                ? "Erkek ses kurulu ✓"
+                : "Erkek ses (Piper) kurulu değil. Sesi Kur yaklaşık 250 MB indirir ve birkaç dakika sürer. Kurulana kadar ATLAS Mac'in kendi sesini kullanır."
+        }
     }
 
     private func show(_ message: String, ok: Bool) {
@@ -137,6 +173,71 @@ final class SettingsWindowController: NSWindowController {
             onChange?()
         } catch {
             show("Anahtar silinemedi. Bir daha dener misin?", ok: false)
+        }
+    }
+
+    @objc private func voiceChanged() {
+        settings.voice = VoiceChoice.allCases[max(0, voicePopup.indexOfSelectedItem)]
+        settings.speed = VoiceSpeed.allCases[max(0, speedPopup.indexOfSelectedItem)]
+    }
+
+    @objc private func testVoice() {
+        voiceChanged()
+        onTestVoice?()
+    }
+
+    @objc private func installVoice() {
+        guard installer == nil else { return }
+        guard let script = Bundle.main.url(forResource: "setup-voice", withExtension: "sh") else {
+            installLabel.stringValue = "Kurulum dosyası uygulamanın içinde bulunamadı."
+            return
+        }
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/bin/bash")
+        process.arguments = [script.path, VoiceController.piperBase.path]
+        let pipe = Pipe()
+        process.standardOutput = pipe
+        process.standardError = pipe
+        pipe.fileHandleForReading.readabilityHandler = { [weak self] handle in
+            let data = handle.availableData
+            guard !data.isEmpty, let text = String(data: data, encoding: .utf8) else { return }
+            let lines = text.split(whereSeparator: \.isNewline).map(String.init).filter { !$0.trimmingCharacters(in: .whitespaces).isEmpty }
+            guard let line = lines.last else { return }
+            Task { @MainActor in self?.showInstall(line) }
+        }
+        process.terminationHandler = { [weak self] finished in
+            let ok = finished.terminationStatus == 0
+            Task { @MainActor in self?.installFinished(ok: ok, pipe: pipe) }
+        }
+        do {
+            try process.run()
+        } catch {
+            installLabel.stringValue = "Kurulum başlatılamadı."
+            return
+        }
+        installer = process
+        lastInstallLine = ""
+        installButton.isEnabled = false
+        installLabel.textColor = .labelColor
+        installLabel.stringValue = "Kurulum başladı…"
+    }
+
+    private func showInstall(_ line: String) {
+        lastInstallLine = line
+        installLabel.stringValue = line
+    }
+
+    private func installFinished(ok: Bool, pipe: Pipe) {
+        pipe.fileHandleForReading.readabilityHandler = nil
+        installer = nil
+        installButton.isEnabled = true
+        installLabel.textColor = ok ? .labelColor : .systemRed
+        installLabel.stringValue = ok
+            ? "Ses hazır ✓ \"Sesi Dene\" ile dinleyebilirsin."
+            : "Kurulum tamamlanamadı. Son mesaj: \(lastInstallLine). İnternet bağlantını kontrol edip tekrar dene."
+        if ok {
+            installButton.title = "Sesi Yeniden Kur"
+            onVoiceInstalled?()
         }
     }
 
