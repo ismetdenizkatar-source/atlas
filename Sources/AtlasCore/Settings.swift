@@ -1,10 +1,36 @@
 import Foundation
 
+/// The user's name (UserDefaults) and Claude key (SecretStore).
 public final class Settings {
-    public init(defaults: UserDefaults, secrets: SecretStore) {}
-    public var userName: String? { get { "x" } set {} }
-    public var apiKey: String? { "x" }
-    public var hasKey: Bool { false }
-    public func saveKey(_ raw: String) throws {}
-    public func removeKey() throws {}
+    static let userNameKey = "userName"
+
+    private let defaults: UserDefaults
+    private let secrets: SecretStore
+
+    public init(defaults: UserDefaults, secrets: SecretStore) {
+        self.defaults = defaults
+        self.secrets = secrets
+    }
+
+    public var userName: String? {
+        get { defaults.string(forKey: Self.userNameKey) }
+        set {
+            let trimmed = newValue?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            if trimmed.isEmpty { defaults.removeObject(forKey: Self.userNameKey) }
+            else { defaults.set(trimmed, forKey: Self.userNameKey) }
+        }
+    }
+
+    public var apiKey: String? { secrets.read() }
+    public var hasKey: Bool { !(apiKey ?? "").isEmpty }
+
+    public func saveKey(_ raw: String) throws {
+        let key = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !key.isEmpty else { throw AtlasError.missingKey }
+        try secrets.write(key)
+    }
+
+    public func removeKey() throws {
+        try secrets.delete()
+    }
 }
