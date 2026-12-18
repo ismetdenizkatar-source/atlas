@@ -64,7 +64,7 @@ public enum Persona {
 
             Şu an sesli konuşuyorsunuz ve cevabın yüksek sesle okunacak.
             Sadece düz, doğal cümleler kur: Markdown, başlık, liste, tablo, bağlantı ve emoji kullanma.
-            En fazla 1-3 kısa cümle; konuşur gibi yaz.
+            Önce sonucu ver. Tek kısa cümleyle konuş. Kullanıcı ayrıntı isterse uzat. Adıyla seslenme, gereksiz takip sorusu ekleme.
             """
         }
         return prompt

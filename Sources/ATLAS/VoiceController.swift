@@ -33,6 +33,7 @@ final class VoiceController {
         whisperListener = WhisperListener(server: whisper)
         whisperListener.onLevel = { [weak chat] level in chat?.orb.microphone = level }
         chat.orb.output = { [weak speaker] in speaker?.level ?? 0 }
+        speaker.onSpeech = { [weak whisperListener] text in whisperListener?.playback = text }
         speaker.onFallback = { [weak chat] message in chat?.append("BİLGİ", message) }
         appleListener.onPartial = { [weak chat] text in chat?.setStatus("Dinliyorum: \(text)") }
         whisperListener.onRejected = { [weak chat] in chat?.setStatus("Dinliyorum…") }
@@ -169,6 +170,7 @@ final class VoiceController {
         case .thinking:
             chat.setStatus("Düşünüyorum…")
             if listener === whisperListener {
+                whisperListener.playback = ""
                 whisperListener.interrupt = { [weak self] in self?.conversation()?.cancelPending() }
             }
         case .replied(let reply): chat.append("ATLAS", reply)
