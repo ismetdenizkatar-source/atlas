@@ -113,3 +113,13 @@ final class PersonaSelfKnowledgeTests: XCTestCase {
         XCTAssertFalse(prompt.contains("destek"))
     }
 }
+
+final class PersonaToolsTests: XCTestCase {
+    func testPersonaMentionsToolsAndHonesty() {
+        let prompt = Persona.systemPrompt(userName: nil, now: Date(), timeZone: .current)
+        XCTAssertTrue(prompt.contains("araç"))
+        XCTAssertTrue(prompt.contains("başarısız"))
+        XCTAssertTrue(prompt.contains("uzmana_sor"))
+        XCTAssertFalse(prompt.contains("uygulama açmak, müzik"))
+    }
+}
