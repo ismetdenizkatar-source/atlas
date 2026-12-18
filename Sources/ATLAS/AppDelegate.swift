@@ -9,6 +9,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private lazy var settingsWindow = SettingsWindowController(settings: settings)
     private lazy var voice = VoiceController(settings: settings, chat: chat, conversation: { [weak self] in self?.chat.conversation })
     private var hotKey: HotKey?
+    private let tools = MacToolExecutor()
     private var listeningItem: NSMenuItem?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -27,6 +28,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         voice.onStateChange = { [weak self] in
             self?.listeningItem?.state = (self?.voice.listeningMode ?? false) ? .on : .off
         }
+        tools.onTimerFinished = { [weak self] message in
+            NSSound(named: "Glass")?.play()
+            self?.chat.append("BİLGİ", message)
+            Task { await self?.voice.speaker.speak(message) }
+        }
         hotKey = HotKey { [weak self] in
             self?.openChat()
             self?.voice.toggleTalk()
@@ -41,7 +47,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if let key = settings.apiKey, !key.isEmpty {
             chat.conversation = Conversation(
                 client: ClaudeClient(apiKey: key, transport: URLSessionTransport()),
-                userName: settings.userName)
+                userName: settings.userName,
+                tools: tools,
+                onToolUse: { [weak self] _, result in self?.chat.append("İŞLEM", result) })
         } else {
             chat.conversation = nil
         }

@@ -1,0 +1,226 @@
+import AppKit
+import AtlasCore
+
+/// Performs ATLAS's tools on the Mac. Nothing here deletes, sends or runs programs.
+@MainActor
+final class MacToolExecutor: ToolExecutor {
+    var onTimerFinished: ((String) -> Void)?
+
+    let notes: NoteStore
+    private let timers = TimerBook()
+    private var timer: Timer?
+
+    init() {
+        let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("ATLAS")
+        notes = NoteStore(url: base.appendingPathComponent("notes.json"))
+    }
+
+    func run(_ name: String, input: JSONValue) async -> ToolOutcome {
+        switch name {
+        case "uygulama_ac": return await openApp(input)
+        case "muzik": return music(input)
+        case "ses_duzeyi": return volume(input)
+        case "zamanlayici_kur": return startTimer(input)
+        case "zamanlayici_durum": return .ok(timers.status())
+        case "zamanlayici_iptal":
+            timer?.invalidate()
+            timer = nil
+            return .ok(timers.cancel())
+        case "not_al": return addNote(input)
+        case "notlarda_ara": return searchNotes(input)
+        case "dosya_bul": return await findFiles(input)
+        case "dosya_goster": return show(input)
+        default: return .error("Bilinmeyen araç: \(name)")
+        }
+    }
+
+    // MARK: Apps
+
+    private func appCandidates() -> [AppCandidate] {
+        let fileManager = FileManager.default
+        let folders = ["/Applications", "/Applications/Utilities", "/System/Applications",
+                       "/System/Applications/Utilities", NSHomeDirectory() + "/Applications"]
+        var candidates: [AppCandidate] = []
+        for folder in folders {
+            guard let items = try? fileManager.contentsOfDirectory(atPath: folder) else { continue }
+            for item in items where item.hasSuffix(".app") {
+                let path = folder + "/" + item
+                let base = String(item.dropLast(4))
+                candidates.append(AppCandidate(name: base, path: path))
+                var display = fileManager.displayName(atPath: path)
+                if display.hasSuffix(".app") { display = String(display.dropLast(4)) }
+                if display != base { candidates.append(AppCandidate(name: display, path: path)) }
+            }
+        }
+        return candidates
+    }
+
+    private func openApp(_ input: JSONValue) async -> ToolOutcome {
+        guard let name = ToolArgs.string(input, "ad") else { return .error("Hangi uygulamayı açacağım söylenmedi.") }
+        guard let app = AppMatcher.best(name, among: appCandidates()) else {
+            return .error("\"\(name)\" adında bir uygulama bulamadım.")
+        }
+        let configuration = NSWorkspace.OpenConfiguration()
+        configuration.activates = true
+        do {
+            _ = try await NSWorkspace.shared.openApplication(at: URL(fileURLWithPath: app.path), configuration: configuration)
+            return .ok("\(app.name) açıldı.")
+        } catch {
+            return .error("\(app.name) açılamadı.")
+        }
+    }
+
+    // MARK: Music and volume
+
+    private func music(_ input: JSONValue) -> ToolOutcome {
+        guard let action = ToolArgs.string(input, "islem") else { return .error("Müzik için ne yapacağım söylenmedi.") }
+        let running = Set(NSWorkspace.shared.runningApplications.compactMap(\.bundleIdentifier))
+        let usesSpotify = running.contains("com.spotify.client")
+        let app = usesSpotify ? "Spotify" : "Music"
+        let shown = usesSpotify ? "Spotify" : "Müzik"
+        if !usesSpotify && !running.contains("com.apple.Music") && action != "cal" {
+            return .error("Spotify ya da Müzik uygulaması açık değil.")
+        }
+
+        let command: String
+        let done: String
+        switch action {
+        case "cal": command = "play"; done = "\(shown) çalmaya başladı."
+        case "duraklat": command = "pause"; done = "\(shown) duraklatıldı."
+        case "sonraki": command = "next track"; done = "Sonraki şarkıya geçildi."
+        case "onceki": command = "previous track"; done = "Önceki şarkıya dönüldü."
+        case "calan":
+            let script = "tell application \"\(app)\"\nif player state is playing then\nreturn (name of current track) & \" — \" & (artist of current track)\nend if\nreturn \"\"\nend tell"
+            switch appleScript(script, app: shown) {
+            case .success(let text): return .ok(text.isEmpty ? "Şu an bir şey çalmıyor." : "Şu an çalan: \(text)")
+            case .failure(let message): return .error(message)
+            }
+        default: return .error("Bilinmeyen müzik işlemi: \(action)")
+        }
+        switch appleScript("tell application \"\(app)\" to \(command)", app: shown) {
+        case .success: return .ok(done)
+        case .failure(let message): return .error(message)
+        }
+    }
+
+    private func volume(_ input: JSONValue) -> ToolOutcome {
+        guard let percent = ToolArgs.int(input, "yuzde", range: 0...100) else { return .error("Ses düzeyi 0 ile 100 arasında olmalı.") }
+        switch appleScript("set volume output volume \(percent)", app: "Ses") {
+        case .success: return .ok("Ses düzeyi yüzde \(percent) yapıldı.")
+        case .failure(let message): return .error(message)
+        }
+    }
+
+    private enum ScriptResult { case success(String), failure(String) }
+
+    private func appleScript(_ source: String, app: String) -> ScriptResult {
+        var error: NSDictionary?
+        let output = NSAppleScript(source: source)?.executeAndReturnError(&error)
+        if let error {
+            if (error[NSAppleScript.errorNumber] as? Int) == -1743 {
+                return .failure("Mac izin vermedi. Sistem Ayarları → Gizlilik ve Güvenlik → Otomasyon bölümünde ATLAS için \(app) iznini aç.")
+            }
+            return .failure("\(app) komutu çalışmadı: \(error[NSAppleScript.errorMessage] as? String ?? "bilinmeyen hata")")
+        }
+        return .success(output?.stringValue ?? "")
+    }
+
+    // MARK: Timer
+
+    private func startTimer(_ input: JSONValue) -> ToolOutcome {
+        guard let minutes = ToolArgs.int(input, "dakika", range: 1...240) else { return .error("Süre 1 ile 240 dakika arasında olmalı.") }
+        let message = timers.start(minutes: minutes, label: ToolArgs.string(input, "etiket"))
+        timer?.invalidate()
+        timer = Timer.scheduledTimer(withTimeInterval: TimeInterval(minutes * 60), repeats: false) { [weak self] _ in
+            Task { @MainActor in self?.timerFired() }
+        }
+        return .ok(message)
+    }
+
+    private func timerFired() {
+        let label = timers.label
+        timers.finish()
+        timer = nil
+        onTimerFinished?(label.map { "Süre doldu: \($0)." } ?? "Süre doldu.")
+    }
+
+    // MARK: Notes
+
+    private func addNote(_ input: JSONValue) -> ToolOutcome {
+        guard let text = ToolArgs.string(input, "metin") else { return .error("Not boş olamaz.") }
+        do {
+            try notes.add(text)
+            return .ok("Not kaydedildi: \(text)")
+        } catch {
+            return .error("Not kaydedilemedi.")
+        }
+    }
+
+    private func searchNotes(_ input: JSONValue) -> ToolOutcome {
+        let query = ToolArgs.string(input, "sorgu")
+        let found = notes.search(query)
+        guard !found.isEmpty else { return .ok(query == nil ? "Henüz not yok." : "\"\(query!)\" geçen bir not bulamadım.") }
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "tr_TR")
+        formatter.dateFormat = "d MMM"
+        return .ok(found.map { "• \($0.text) (\(formatter.string(from: $0.createdAt)))" }.joined(separator: "\n"))
+    }
+
+    // MARK: Files
+
+    private func abbreviate(_ path: String) -> String {
+        let home = NSHomeDirectory()
+        return path.hasPrefix(home) ? "~" + path.dropFirst(home.count) : path
+    }
+
+    private func findFiles(_ input: JSONValue) async -> ToolOutcome {
+        guard let query = ToolArgs.string(input, "sorgu") else { return .error("Ne arayacağım söylenmedi.") }
+        let home = NSHomeDirectory()
+        let paths: [String] = await Task.detached {
+            let process = Process()
+            process.executableURL = URL(fileURLWithPath: "/usr/bin/mdfind")
+            process.arguments = ["-onlyin", home, "-name", query]
+            let pipe = Pipe()
+            process.standardOutput = pipe
+            process.standardError = FileHandle.nullDevice
+            do { try process.run() } catch { return [] }
+            let data = pipe.fileHandleForReading.readDataToEndOfFile()
+            process.waitUntilExit()
+            return String(decoding: data, as: UTF8.self).split(separator: "\n").map(String.init)
+        }.value
+
+        let fileManager = FileManager.default
+        let dated: [(String, Date)] = paths
+            .filter { !$0.contains("/Library/") && !$0.contains("/.") }
+            .prefix(500)
+            .compactMap { path in
+                guard let date = (try? fileManager.attributesOfItem(atPath: path))?[.modificationDate] as? Date else { return nil }
+                return (path, date)
+            }
+        let newest = dated.sorted { $0.1 > $1.1 }.prefix(10).map { abbreviate($0.0) }
+        return newest.isEmpty ? .ok("\"\(query)\" adında bir dosya bulamadım.") : .ok(newest.joined(separator: "\n"))
+    }
+
+    private func show(_ input: JSONValue) -> ToolOutcome {
+        guard let raw = ToolArgs.string(input, "yol") else { return .error("Hangi dosya olduğu söylenmedi.") }
+        let path = NSString(string: raw).expandingTildeInPath
+        var isDirectory: ObjCBool = false
+        guard FileManager.default.fileExists(atPath: path, isDirectory: &isDirectory) else {
+            return .error("Bu dosya bulunamadı: \(raw)")
+        }
+        let url = URL(fileURLWithPath: path)
+        let shown = abbreviate(path)
+        let wantsOpen = ToolArgs.bool(input, "ac") ?? false
+        let executable = !isDirectory.boolValue && FileManager.default.isExecutableFile(atPath: path)
+
+        if wantsOpen, !isDirectory.boolValue, FileSafety.mayOpen(path: path, isExecutable: executable) {
+            return NSWorkspace.shared.open(url) ? .ok("Dosya açıldı: \(shown)") : .error("Dosya açılamadı: \(shown)")
+        }
+        NSWorkspace.shared.activateFileViewerSelecting([url])
+        if wantsOpen && !isDirectory.boolValue {
+            return .ok("Bu bir program ya da betik olduğu için çalıştırmadım, Finder'da gösterdim: \(shown)")
+        }
+        return .ok("Finder'da gösterdim: \(shown)")
+    }
+}
