@@ -20,6 +20,7 @@ final class VoiceController {
     private let whisperListener: WhisperListener
     private let chat: ChatWindowController
     private let conversation: () -> Conversation?
+    private var speaking = false
     private var loop: VoiceLoop?
     private var listener: Listener?
 
@@ -30,6 +31,8 @@ final class VoiceController {
         speaker = PiperSpeaker(paths: paths, settings: settings)
         whisper = WhisperServer(paths: paths, settings: settings)
         whisperListener = WhisperListener(server: whisper)
+        whisperListener.onLevel = { [weak chat] level in chat?.orb.microphone = level }
+        chat.orb.output = { [weak speaker] in speaker?.level ?? 0 }
         speaker.onFallback = { [weak chat] message in chat?.append("BİLGİ", message) }
         appleListener.onPartial = { [weak chat] text in chat?.setStatus("Dinliyorum: \(text)") }
         whisperListener.onTranscribing = { [weak chat] in chat?.setStatus("Anlıyorum…") }
@@ -39,6 +42,7 @@ final class VoiceController {
 
     /// ⌥Space and the mic button: start a conversation, or stop whatever is running.
     func toggleTalk() {
+        if speaking { speaker.stop(); return }
         if isActive {
             stopAll()
             return
@@ -85,6 +89,9 @@ final class VoiceController {
     }
 
     func stopAll() {
+        conversation()?.cancelPending()
+        whisperListener.interrupt = nil
+        speaking = false
         loop?.cancel()
         listener?.stop()
         chat.setStatus("Hazır")
@@ -150,12 +157,24 @@ final class VoiceController {
     }
 
     private func handle(_ event: VoiceEvent) {
+        whisperListener.interrupt = nil
+        speaking = false
         switch event {
+
         case .listening: chat.setStatus("Dinliyorum…")
         case .heard(let text): chat.append("SEN", text)
-        case .thinking: chat.setStatus("Düşünüyorum…")
+        case .thinking:
+            chat.setStatus("Düşünüyorum…")
+            if listener === whisperListener {
+                whisperListener.interrupt = { [weak self] in self?.conversation()?.cancelPending() }
+            }
         case .replied(let reply): chat.append("ATLAS", reply)
-        case .speaking: chat.setStatus("Konuşuyorum…")
+        case .speaking:
+            speaking = true
+            if listener === whisperListener {
+                whisperListener.interrupt = { [weak self] in self?.speaker.stop() }
+            }
+            chat.setStatus("Konuşuyorum…")
         case .info(let message): chat.append("BİLGİ", message)
         case .ended: chat.setStatus(listeningMode ? "Dinleme modu: \"Atlas\" de" : "Hazır")
         }

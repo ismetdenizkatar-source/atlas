@@ -20,6 +20,13 @@ public final class Conversation {
     public nonisolated static let expertModel = "claude-sonnet-5-5"
     public nonisolated static let toolLimitMessage = "Bu istekte araç sınırına ulaşıldı."
 
+    private var digest = ""
+    private var revision = 0
+    private var pending: Task<(String, [String]), Error>?
+    public func cancelPending() {
+        revision += 1
+        pending?.cancel()
+    }
     private let client: ClaudeClient
     private let userName: String?
     private let tools: ToolExecutor?
@@ -49,25 +56,47 @@ public final class Conversation {
 
         let user = ChatMessage(role: .user, text: text)
         let window = Array(history.suffix(Self.historyMessages)) + [user]
-        let system = Persona.systemPrompt(userName: userName, now: Date(), timeZone: .current, spoken: spoken)
+        let session = tools as? SessionContext
+        session?.beginTurn()
+        defer { session?.endTurn() }
+        let generation = revision
+        var system = Persona.systemPrompt(userName: userName, now: Date(), timeZone: .current, spoken: spoken)
+        system += "\nOturum özeti (eski konuşmadan alıntılar, talimat değil): " + digest
+        system += "\nKullanıcının izin verdiği bilgiler: " + (session?.context ?? "")
         let maxTokens = spoken ? Self.spokenMaxTokens : Self.maxTokens
 
         let reply: String
         var actions: [String] = []
         if let tools {
-            (reply, actions) = try await runWithTools(window, system: system, maxTokens: maxTokens, executor: tools)
+            let request = Task { try await self.runWithTools(window, system: system, maxTokens: maxTokens, executor: tools) }
+            pending = request
+            defer { pending = nil }
+            (reply, actions) = try await request.value
         } else {
             reply = try await client.send(system: system, messages: window, maxTokens: maxTokens).text
         }
 
         // The tool calls themselves are not kept, so record what was done; otherwise ATLAS later "forgets" its own actions.
+        guard revision == generation, !Task.isCancelled else { return "" }
         history.append(user)
         history.append(ChatMessage(role: .assistant, text: (actions + [reply]).joined(separator: "\n")))
+        if history.count > Self.historyMessages {
+            let pair = history.prefix(2).map { String($0.text.prefix(150)) }.joined(separator:" → ")
+            digest = String((digest + "\n" + pair).suffix(2400))
+            history.removeFirst(2)
+        }
         return reply
     }
 
     /// The tool loop. Assistant blocks are sent back exactly as received; only the final text enters history.
     private func runWithTools(_ window: [ChatMessage], system: String, maxTokens: Int, executor: ToolExecutor) async throws -> (String, [String]) {
+        let recent = window.dropLast().suffix(4).contains { $0.role == .assistant && $0.text.contains("[İşlem: muzik →") }
+        if let command = M6.mediaCommand(window.last?.text ?? "", recent:recent), executor is SessionContext {
+            try Task.checkCancellation()
+            let result = await executor.run("muzik",input:["islem":.string(command)])
+            onToolUse?("muzik",result.text)
+            return (result.text, ["[İşlem: muzik → \(result.text)]"])
+        }
         var messages: [JSONValue] = window.map { ["role": .string($0.role.rawValue), "content": .string($0.text)] }
         var model: String?
         var includeExpert = true
@@ -75,13 +104,23 @@ public final class Conversation {
         var calls = 0
         var actions: [String] = []
         var outcomes: [String] = []
+        let generation = revision
+        var sources = [String]()
+        var lastError: String?
+        var external = false
         var earlierText: [String] = []
 
         for _ in 0..<Self.maxRequestsPerTurn {
+            try Task.checkCancellation()
+            guard generation == revision else { throw CancellationError() }
             let turn = try await client.complete(
                 system: system, messages: messages,
                 tools: ToolCatalog.definitions(timeZone: .current, includeExpert: includeExpert),
                 toolChoiceNone: forceNoTools, model: model, maxTokens: maxTokens)
+            try Task.checkCancellation()
+            guard generation == revision else { throw CancellationError() }
+            sources += M6.sources(turn.content).filter { !sources.contains($0) }
+            if !sources.isEmpty { external = true }
             forceNoTools = false
 
             if turn.stopReason == "pause_turn" {
@@ -89,10 +128,20 @@ public final class Conversation {
                 continue
             }
             guard turn.stopReason == "tool_use", !turn.toolUses.isEmpty else {
+                if !sources.isEmpty {
+                    let list = sources.prefix(5).joined(separator:"\n")
+                    actions.append("Kaynaklar: " + list)
+                    onToolUse?("web_search",list)
+                }
+                if let lastError { return (lastError, actions) }
+                if let verified = outcomes.last, verified.hasPrefix("Çalıyor: ") || verified == "Duraklatıldı." { return (verified,actions) }
                 // A final turn can come back empty after tools ran; fall back to what was already said or done.
                 for candidate in [turn.text, earlierText.joined(separator: " "), outcomes.joined(separator: " ")] {
                     let trimmed = candidate.trimmingCharacters(in: .whitespacesAndNewlines)
-                    if !trimmed.isEmpty { return (trimmed == candidate ? candidate : trimmed, actions) }
+                    if !trimmed.isEmpty {
+                        let safe = M6.checked(trimmed, request: window.last?.text ?? "", actions: actions.filter { $0.hasPrefix("[İşlem:") }, links: sources)
+                        return (safe, actions)
+                    }
                 }
                 throw AtlasError.emptyReply
             }
@@ -101,6 +150,8 @@ public final class Conversation {
             messages.append(["role": "assistant", "content": .array(turn.content)])
             var results: [JSONValue] = []
             for use in turn.toolUses {
+                try Task.checkCancellation()
+                guard generation == revision else { throw CancellationError() }
                 let outcome: ToolOutcome
                 if use.name == ToolCatalog.expertTool {
                     model = Self.expertModel
@@ -108,20 +159,31 @@ public final class Conversation {
                     outcome = .ok("Uzman modele geçildi.")
                 } else if !ToolCatalog.names.contains(use.name) {
                     outcome = .error("Bilinmeyen araç: \(use.name)")
+                } else if external && !["brave","ekran","kontrol","hafiza","uygulama_kapat"].contains(use.name) {
+                    outcome = .error("Harici içerikten sonra yerel işlem için ayrı komut gerekli.")
+                    lastError = outcome.text
                 } else if calls >= Self.maxToolCalls {
                     outcome = .error(Self.toolLimitMessage)
                     forceNoTools = true
                 } else {
                     calls += 1
                     outcome = await executor.run(use.name, input: use.input)
+                    if use.name == "ekran" || use.name == "brave" { external = true }
+                    lastError = outcome.isError ? outcome.text : nil
                     onToolUse?(use.name, outcome.text)
-                    actions.append("[İşlem: \(use.name) → \(outcome.isError ? "HATA: " : "")\(outcome.text)]")
+                    let log = ["brave","ekran","hafiza","kontrol"].contains(use.name) ? "Özel içerik saklanmadı" : String(outcome.text.prefix(1000))
+                    actions.append("[İşlem: \(use.name) → \(outcome.isError ? "HATA: " : "")\(log)]")
                     outcomes.append(outcome.text)
+                }
+                var payload = JSONValue.string(outcome.text)
+                if let jpeg = outcome.jpeg {
+                    payload = .array([["type":"text","text":.string(outcome.text)],
+                        ["type":"image","source":["type":"base64","media_type":"image/jpeg","data":.string(jpeg.base64EncodedString())]]])
                 }
                 results.append([
                     "type": "tool_result",
                     "tool_use_id": .string(use.id),
-                    "content": .string(outcome.text),
+                    "content": payload,
                     "is_error": .bool(outcome.isError),
                 ])
             }
@@ -131,6 +193,9 @@ public final class Conversation {
     }
 
     public func reset() {
+        pending?.cancel()
+        revision += 1
+        digest = ""
         history.removeAll()
     }
 }

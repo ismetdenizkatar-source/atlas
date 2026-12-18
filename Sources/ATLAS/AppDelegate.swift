@@ -79,10 +79,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         menu.addItem(item("Yeni Sohbet", #selector(newChat), ""))
         menu.addItem(.separator())
         menu.addItem(item("Konuş (⌥Space)", #selector(talk), ""))
+        menu.addItem(item("İşlemi durdur", #selector(stopTask), "."))
         let listening = item("Dinleme Modu (\"Atlas\")", #selector(toggleListening), "")
         listeningItem = listening
         menu.addItem(listening)
         menu.addItem(.separator())
+        menu.addItem(item("Hafıza…", #selector(openMemory), ""))
         menu.addItem(item("Ayarlar…", #selector(openSettings), ","))
         menu.addItem(item("Güncellemeleri Denetle…", #selector(checkUpdates), ""))
         menu.addItem(.separator())
@@ -144,6 +146,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         Task { await updater.check(userInitiated: true) }
     }
 
+    @objc func stopTask() { voice.stopAll() }
+
     @objc func talk() {
         openChat()
         voice.toggleTalk()
@@ -156,6 +160,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationWillTerminate(_ notification: Notification) {
         voice.shutdown()
     }
+
+    @objc func openMemory() { tools.editMemory() }
 
     @objc func openSettings() {
         NSApp.activate(ignoringOtherApps: true)

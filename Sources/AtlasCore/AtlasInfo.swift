@@ -1,6 +1,6 @@
 import Foundation
 
 public enum AtlasInfo {
-    public static let version = "2.0.0-m5"
+    public static let version = "2.0.0-m6"
     public static let bundleID = "com.bruperlabs.atlas"
 }

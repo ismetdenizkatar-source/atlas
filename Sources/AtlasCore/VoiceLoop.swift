@@ -107,6 +107,10 @@ public final class VoiceLoop {
                 utterance = heard
             }
 
+            if utterance == "[ses belirsiz]" {
+                await say("Net duyamadım, tekrar eder misin?")
+                continue
+            }
             if WakeWord.isEnd(utterance) {
                 await say(Self.goodbye)
                 break
@@ -118,7 +122,11 @@ public final class VoiceLoop {
                 if cancelled { break }
                 onEvent(.replied(reply))
                 await say(SpeechText.forSpeech(reply))
+            } catch is CancellationError {
+                if !cancelled { onEvent(.info("İşlem durduruldu.")) }
+                continue
             } catch {
+                if cancelled { break }
                 let atlasError = (error as? AtlasError) ?? .unexpected(status: -1)
                 onEvent(.info(atlasError.turkishMessage))
                 await say(atlasError.turkishMessage)
