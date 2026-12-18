@@ -10,6 +10,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private lazy var voice = VoiceController(settings: settings, chat: chat, conversation: { [weak self] in self?.chat.conversation })
     private var hotKey: HotKey?
     private let tools = MacToolExecutor()
+    private let updater = Updater()
     private var listeningItem: NSMenuItem?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -37,6 +38,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             self?.openChat()
             self?.voice.toggleTalk()
         }
+
+        updater.onInfo = { [weak self] message in self?.chat.append("BİLGİ", message) }
+        updater.start()
 
         rebuildConversation()
         if settings.hasKey { openChat() } else { openSettings() }
@@ -73,6 +77,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         menu.addItem(listening)
         menu.addItem(.separator())
         menu.addItem(item("Ayarlar…", #selector(openSettings), ","))
+        menu.addItem(item("Güncellemeleri Denetle…", #selector(checkUpdates), ""))
         menu.addItem(.separator())
         menu.addItem(NSMenuItem(title: "ATLAS'tan Çık", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q"))
         statusItem.menu = menu
@@ -125,6 +130,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     @objc func newChat() {
         chat.newConversation()
         openChat()
+    }
+
+    @objc func checkUpdates() {
+        openChat()
+        Task { await updater.check(userInitiated: true) }
     }
 
     @objc func talk() {
