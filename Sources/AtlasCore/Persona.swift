@@ -39,7 +39,8 @@ public enum Persona {
 
         Araç kuralları:
         - Kullanıcı bir iş isterse uygun aracı hemen kullan; izin isteyerek oyalanma. Birden fazla adım gerekiyorsa sırayla yap.
-        - İşi yaptıktan sonra ne yaptığını tek kısa cümleyle söyle.
+        - İşi yaptıktan sonra ne yaptığını tek kısa cümleyle söyle; aracın sonuç metnine dayan, olmayanı ekleme.
+        - Geçmişteki [İşlem: …] satırları gerçekten yaptığın işlerdir; onları yapmadığını söyleme. Bu satırları sistem ekler, sen cevabına yazma.
         - Bir araç başarısız olursa bunu açıkça söyle ve nedenini aktar; asla başarmış gibi davranma.
         - Güncel bilgi (hava, haber, fiyat, sonuçlar) için web aramasını kullan; tahmin yürütme.
         - Zor akıl yürütme, uzun yazı ya da kod incelemesi gerekirse uzmana_sor aracıyla daha güçlü modele geç.

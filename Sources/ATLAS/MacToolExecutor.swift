@@ -82,26 +82,64 @@ final class MacToolExecutor: ToolExecutor {
         if !usesSpotify && !running.contains("com.apple.Music") && action != "cal" {
             return .error("Spotify ya da Müzik uygulaması açık değil.")
         }
+        let nowPlaying = "if player state is playing then return (name of current track) & \" — \" & (artist of current track)\nreturn \"\""
 
-        let command: String
-        let done: String
         switch action {
-        case "cal": command = "play"; done = "\(shown) çalmaya başladı."
-        case "duraklat": command = "pause"; done = "\(shown) duraklatıldı."
-        case "sonraki": command = "next track"; done = "Sonraki şarkıya geçildi."
-        case "onceki": command = "previous track"; done = "Önceki şarkıya dönüldü."
-        case "calan":
-            let script = "tell application \"\(app)\"\nif player state is playing then\nreturn (name of current track) & \" — \" & (artist of current track)\nend if\nreturn \"\"\nend tell"
+        case "cal":
+            if let query = ToolArgs.string(input, "sorgu") {
+                return playQuery(query, app: app, shown: shown, nowPlaying: nowPlaying)
+            }
+            // "play" does nothing when nothing is queued, so fall back to a random library song and verify.
+            let fallback = usesSpotify ? "" : "if player state is not playing then\ntry\nplay (some track of library playlist 1)\nend try\ndelay 1\nend if\n"
+            let script = "tell application \"\(app)\"\nplay\ndelay 1\n\(fallback)\(nowPlaying)\nend tell"
             switch appleScript(script, app: shown) {
+            case .success(let track) where !track.isEmpty: return .ok("Çalıyor: \(track)")
+            case .success: return .error("\(shown) çalmaya başlamadı. Kütüphanende şarkı olmayabilir; \(shown) uygulamasında bir şarkı ya da liste seçip tekrar dene.")
+            case .failure(let message): return .error(message)
+            }
+        case "calan":
+            switch appleScript("tell application \"\(app)\"\n\(nowPlaying)\nend tell", app: shown) {
             case .success(let text): return .ok(text.isEmpty ? "Şu an bir şey çalmıyor." : "Şu an çalan: \(text)")
             case .failure(let message): return .error(message)
             }
-        default: return .error("Bilinmeyen müzik işlemi: \(action)")
+        case "duraklat", "sonraki", "onceki":
+            let command = ["duraklat": "pause", "sonraki": "next track", "onceki": "previous track"][action]!
+            let script = "tell application \"\(app)\"\n\(command)\ndelay 0.5\n\(nowPlaying)\nend tell"
+            switch appleScript(script, app: shown) {
+            case .success(let track):
+                if action == "duraklat" { return .ok("\(shown) duraklatıldı.") }
+                return track.isEmpty ? .error("Şarkı değişti ama şu an bir şey çalmıyor.") : .ok("Çalıyor: \(track)")
+            case .failure(let message): return .error(message)
+            }
+        default:
+            return .error("Bilinmeyen müzik işlemi: \(action)")
         }
-        switch appleScript("tell application \"\(app)\" to \(command)", app: shown) {
-        case .success: return .ok(done)
-        case .failure(let message): return .error(message)
+    }
+
+    private func playQuery(_ query: String, app: String, shown: String, nowPlaying: String) -> ToolOutcome {
+        let encoded = query.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? query
+        if app == "Music" {
+            let script = """
+            tell application "Music"
+            set found to (search library playlist 1 for \(ToolArgs.appleScriptString(query)))
+            if found is {} then return ""
+            play item 1 of found
+            delay 1
+            \(nowPlaying)
+            end tell
+            """
+            switch appleScript(script, app: shown) {
+            case .success(let track) where !track.isEmpty:
+                return .ok("Çalıyor: \(track)")
+            case .success:
+                if let url = URL(string: "music://music.apple.com/search?term=\(encoded)") { NSWorkspace.shared.open(url) }
+                return .ok("\"\(query)\" kütüphanende yok. Müzik uygulamasında Apple Music aramasını açtım; oradan seçip çalabilirsin.")
+            case .failure(let message):
+                return .error(message)
+            }
         }
+        if let url = URL(string: "spotify:search:\(encoded)") { NSWorkspace.shared.open(url) }
+        return .ok("Spotify'da \"\(query)\" aramasını açtım; oradan seçip çalabilirsin.")
     }
 
     private func volume(_ input: JSONValue) -> ToolOutcome {

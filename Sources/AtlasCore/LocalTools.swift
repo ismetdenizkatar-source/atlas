@@ -168,6 +168,11 @@ public enum ToolArgs {
     public static func bool(_ input: JSONValue, _ key: String) -> Bool? {
         input[key]?.boolValue
     }
+
+    /// A safely quoted AppleScript string literal.
+    public static func appleScriptString(_ text: String) -> String {
+        "\"" + text.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\"") + "\""
+    }
 }
 
 extension String {

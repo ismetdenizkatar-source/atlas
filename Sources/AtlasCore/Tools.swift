@@ -26,8 +26,9 @@ public enum ToolCatalog {
         var tools: [JSONValue] = [
             tool("uygulama_ac", "Mac'te bir uygulamayı adıyla açar (örneğin Safari, Takvim, Spotify, Unity).",
                  ["ad": prop("string", "Uygulamanın adı")], required: ["ad"]),
-            tool("muzik", "Spotify ya da Müzik uygulamasını yönetir: çal, duraklat, sonraki, önceki ya da şu an çalanı söyle.",
-                 ["islem": ["type": "string", "enum": ["cal", "duraklat", "sonraki", "onceki", "calan"], "description": "Yapılacak işlem"]],
+            tool("muzik", "Spotify ya da Müzik (Apple Music) uygulamasını yönetir: çal, duraklat, sonraki, önceki ya da şu an çalanı söyle. 'cal' ile birlikte sorgu verilirse o şarkı/sanatçı kullanıcının kütüphanesinde aranıp çalınır; kütüphanede yoksa uygulamada arama açılır ve kullanıcı seçer. Sonuç metni gerçekte ne olduğunu söyler; ona göre konuş.",
+                 ["islem": ["type": "string", "enum": ["cal", "duraklat", "sonraki", "onceki", "calan"], "description": "Yapılacak işlem"],
+                  "sorgu": prop("string", "Çalınacak şarkı, sanatçı ya da albüm (isteğe bağlı, sadece 'cal' ile)")],
                  required: ["islem"]),
             tool("ses_duzeyi", "Mac'in ses seviyesini yüzde olarak ayarlar (0 sessiz, 100 en yüksek).",
                  ["yuzde": ["type": "integer", "minimum": 0, "maximum": 100]], required: ["yuzde"]),

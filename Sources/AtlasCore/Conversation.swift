@@ -8,7 +8,7 @@ public final class Conversation {
     public nonisolated static let maxCharacters = 12_000
     public nonisolated static let historyMessages = 20 // 10 user/assistant pairs
     public nonisolated static let maxTokens = 1500
-    public nonisolated static let spokenMaxTokens = 400
+    public nonisolated static let spokenMaxTokens = 1024
     public nonisolated static let looksLikeKeyMessage = "API anahtarını sohbete yazma. Ayarlar'a yapıştır."
     public nonisolated static let tooLongMessage = "Mesaj çok uzun. Daha kısa parçalar hâlinde gönder."
 
@@ -53,24 +53,29 @@ public final class Conversation {
         let maxTokens = spoken ? Self.spokenMaxTokens : Self.maxTokens
 
         let reply: String
+        var actions: [String] = []
         if let tools {
-            reply = try await runWithTools(window, system: system, maxTokens: maxTokens, executor: tools)
+            (reply, actions) = try await runWithTools(window, system: system, maxTokens: maxTokens, executor: tools)
         } else {
             reply = try await client.send(system: system, messages: window, maxTokens: maxTokens).text
         }
 
+        // The tool calls themselves are not kept, so record what was done; otherwise ATLAS later "forgets" its own actions.
         history.append(user)
-        history.append(ChatMessage(role: .assistant, text: reply))
+        history.append(ChatMessage(role: .assistant, text: (actions + [reply]).joined(separator: "\n")))
         return reply
     }
 
     /// The tool loop. Assistant blocks are sent back exactly as received; only the final text enters history.
-    private func runWithTools(_ window: [ChatMessage], system: String, maxTokens: Int, executor: ToolExecutor) async throws -> String {
+    private func runWithTools(_ window: [ChatMessage], system: String, maxTokens: Int, executor: ToolExecutor) async throws -> (String, [String]) {
         var messages: [JSONValue] = window.map { ["role": .string($0.role.rawValue), "content": .string($0.text)] }
         var model: String?
         var includeExpert = true
         var forceNoTools = false
         var calls = 0
+        var actions: [String] = []
+        var outcomes: [String] = []
+        var earlierText: [String] = []
 
         for _ in 0..<Self.maxRequestsPerTurn {
             let turn = try await client.complete(
@@ -84,9 +89,14 @@ public final class Conversation {
                 continue
             }
             guard turn.stopReason == "tool_use", !turn.toolUses.isEmpty else {
-                guard !turn.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { throw AtlasError.emptyReply }
-                return turn.text
+                // A final turn can come back empty after tools ran; fall back to what was already said or done.
+                for candidate in [turn.text, earlierText.joined(separator: " "), outcomes.joined(separator: " ")] {
+                    let trimmed = candidate.trimmingCharacters(in: .whitespacesAndNewlines)
+                    if !trimmed.isEmpty { return (trimmed == candidate ? candidate : trimmed, actions) }
+                }
+                throw AtlasError.emptyReply
             }
+            if !turn.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { earlierText.append(turn.text) }
 
             messages.append(["role": "assistant", "content": .array(turn.content)])
             var results: [JSONValue] = []
@@ -105,6 +115,8 @@ public final class Conversation {
                     calls += 1
                     outcome = await executor.run(use.name, input: use.input)
                     onToolUse?(use.name, outcome.text)
+                    actions.append("[İşlem: \(use.name) → \(outcome.isError ? "HATA: " : "")\(outcome.text)]")
+                    outcomes.append(outcome.text)
                 }
                 results.append([
                     "type": "tool_result",
