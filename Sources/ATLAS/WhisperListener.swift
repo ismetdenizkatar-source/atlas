@@ -47,12 +47,18 @@ final class WhisperServer {
         return false
     }
 
-    func transcribe(_ wav: Data) async -> String? {
-        guard let result = try? await session.data(for: WhisperRequest.transcribe(wav: wav, port: WhisperRequest.port)),
-              (result.1 as? HTTPURLResponse)?.statusCode == 200 else { return nil }
-        guard let raw = WhisperRequest.parse(result.0), let text = TranscriptFilter.clean(raw) else { return nil }
+    func transcribe(_ wav: Data) async throws -> String? {
+        let result = try await session.data(for: WhisperRequest.transcribe(wav: wav, port: WhisperRequest.port))
+        guard (result.1 as? HTTPURLResponse)?.statusCode == 200, let raw = WhisperRequest.parse(result.0) else {
+            throw URLError(.cannotParseResponse)
+        }
+        guard let text = TranscriptFilter.clean(raw) else { return nil }
         let score = (try? JSONDecoder().decode(JSONValue.self,from:result.0))?["avg_logprob"]?.doubleValue
-        if let score, score < -1.0 { return "[ses belirsiz]" }
+        if let score, score < -1.0 {
+            // An uncertain wake-only transcript may prompt locally, never run a command.
+            if score >= -1.3, WakeWord.parse(text) == .wakeOnly { return "Atlas" }
+            return "[ses belirsiz]"
+        }
         return text
     }
 
@@ -73,6 +79,7 @@ final class WhisperServer {
 final class WhisperListener: Listener {
     static let sampleRate = 16_000.0
     var onMicrophone: ((MicrophoneHealth.State) -> Void)?
+    var onDecodeFailure: (() -> Void)?
     var onInputFailure: (() -> Void)?
     var onSpeech: (() -> Void)?
     var onRejected: (() -> Void)?
@@ -116,7 +123,14 @@ final class WhisperListener: Listener {
             guard remaining > 0, let audio = await capture(timeout: remaining) else { return nil }
             onTranscribing?()
             let wav = WAVEncoder.pcm16(samples: audio, sampleRate: Int(Self.sampleRate))
-            let decoded = await server.transcribe(wav)
+            let decoded: String?
+            do {
+                decoded = try await server.transcribe(wav)
+            } catch {
+                guard current == generation else { return nil }
+                onDecodeFailure?()
+                continue
+            }
             guard current == generation else { return nil }
             if let decoded {
                 if !interrupted || (decoded != "[ses belirsiz]" && !SpeechInterruption.discard(decoded, playback: playback)) {

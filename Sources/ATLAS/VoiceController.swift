@@ -43,6 +43,9 @@ final class VoiceController {
             }
             if !self.speaking { self.showInputState() }
         }
+        whisperListener.onDecodeFailure = { [weak chat] in
+            chat?.setStatus("Ses alındı ama yerel Whisper yanıt vermedi. Tekrar seslen.")
+        }
         whisperListener.onInputFailure = { [weak self] in
             guard let self else { return }
             self.chat.append("BİLGİ", "Mikrofon akışı başlatılamadı. Sistem Ayarları → Ses → Giriş bölümünde seçili mikrofonu kontrol edip dinlemeyi yeniden aç.")
@@ -142,7 +145,7 @@ final class VoiceController {
     }
 
     func testVoice() {
-        Task { await speaker.speak("Merhaba, ben ATLAS. Seni duyuyorum.") }
+        Task { await speaker.speak("Merhaba, ben ATLAS. Bu bir ses denemesi.") }
     }
 
     func shutdown() {

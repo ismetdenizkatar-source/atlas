@@ -44,7 +44,10 @@ def transcribe(audio: np.ndarray) -> dict:
     # Compare a second language hypothesis only when the first pass is uncertain.
     def score(rows):
         return sum(row.get("avg_logprob", -2) for row in rows) / max(1, len(rows)) if rows else -2
-    if segments and score(segments) < -0.65 and len(audio) <= 96000:
+    # Keep a standalone wake word local instead of replacing it with an
+    # unrelated English hypothesis. Never grant a command this exception.
+    wake_only = " ".join(s.get("text", "").strip() for s in segments).strip(" .,!?:…").casefold() == "atlas"
+    if segments and not wake_only and score(segments) < -0.65 and len(audio) <= 96000:
         with LOCK:
             other = mlx_whisper.transcribe(audio, path_or_hf_repo=MODEL, language="en",
                                            condition_on_previous_text=False, temperature=0.0)
@@ -52,7 +55,7 @@ def transcribe(audio: np.ndarray) -> dict:
         if score(english) > score(segments) + 0.25 and all(s.get("compression_ratio", 0) <= 2.4 for s in english):
             segments = english
     return {"text": " ".join(s.get("text", "").strip() for s in segments).strip(),
-            "avg_logprob": score(segments)}
+            "avg_logprob": float(score(segments))}
 
 
 class Handler(BaseHTTPRequestHandler):

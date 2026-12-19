@@ -98,7 +98,10 @@ final class VoiceLoopTests: XCTestCase {
         })
         await loop.runListeningMode(until: start.addingTimeInterval(600))
         XCTAssertEqual(asked, ["saat kaç"])
-        XCTAssertEqual(events.filter { $0 == .waitingForWake }.count, 2)
+        XCTAssertEqual(Array(events.prefix(3)), [.waitingForWake, .waitingForWake, .heard("saat kaç")])
+        if let end = events.firstIndex(of: .ended) {
+            XCTAssertEqual(events.dropFirst(end + 1).first, .waitingForWake)
+        } else { XCTFail("A completed conversation must return to wake mode") }
     }
 
     func testWakeOnlyAsksEfendim() async {
