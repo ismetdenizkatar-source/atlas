@@ -183,7 +183,7 @@ final class MacToolExecutor: ToolExecutor, SessionContext, MusicAccessStatus {
             }
             switch await startAndVerify("play") {
             case .success(let track) where !track.isEmpty: return .ok("Çalıyor: \(track)")
-            case .success: return .error("\(shown) çalmaya başlamadı. Kütüphanende şarkı olmayabilir; \(shown) uygulamasında bir şarkı ya da liste seçip tekrar dene.")
+            case .success: return .error(MusicReply.nothingToPlay)
             case .failure(let message): return .error(message)
             }
         case "calan":
@@ -562,20 +562,19 @@ extension MacToolExecutor {
             reply.songOptions = options
             return reply
         case .unknown:
-            let detail = submitted ? "Müzik’te aramayı gönderdim." :
-                (openedApp ? "Müzik’te arama alanını doğrulayamadım." : "Müzik uygulamasını açamadım.")
-            return .error(detail + " Apple katalog sonucu belirsiz. YouTube’a geçmedim.")
+            _ = submitted
+            return .error(MusicReply.catalogUncertain(query, searchOpened: openedApp))
         case .missing:
             if openedApp && accessibilityTrusted {
                 let remaining = 1.0 - (ProcessInfo.processInfo.systemUptime - opened)
                 if remaining > 0 { try? await Task.sleep(nanoseconds:UInt64(remaining * 1_000_000_000)) }
             }
             if openedApp && visibleMusicMatch(query) {
-                return .ok("Apple Music aramasında eşleşme görünüyor. Oynatmayı doğrulayamadım.")
+                return .ok(MusicReply.searchShownNotConfirmed)
             }
             guard !Task.isCancelled, !cancelled else { return denied() }
             let video = await browser(["islem":"oynat","deger":.string(query)], musicFallback:true)
-            let message = "Apple’ın katalog sorgusunda eşleşme bulamadım. " + video.text
+            let message = MusicReply.notInCatalog + " " + video.text
             return ToolOutcome(text:message, isError:video.isError)
         case .track(let title, let artist, let native):
             guard await openMusic(native) else { return .error("Parçayı buldum ama Müzik’te açamadım.") }
@@ -587,7 +586,7 @@ extension MacToolExecutor {
                     return .ok("Çalıyor: "+track)
                 }
             }
-            return .ok("Apple Music’te \(artist) – \(title) bulundu. Oynatmayı doğrulayamadım.")
+            return .ok(MusicReply.openedNotConfirmed(artist: artist, title: title))
         }
     }
 
@@ -674,13 +673,13 @@ extension MacToolExecutor {
 
     private var activeURLScript: String { "return URL of active tab of front window" }
     private var browserFailure: ToolOutcome {
-        .error("Brave’in etkin sekmesini doğrulayamadım. Mac’te ATLAS’ın Brave otomasyon iznini kontrol et.")
+        .error("Brave’deki sekmeye ulaşamadım. Sistem Ayarları → Gizlilik ve Güvenlik → Otomasyon’da ATLAS için Brave iznini açman gerekebilir.")
     }
 
     /// Called only after the user approved the active page or a new search.
     private func youtubePlayback(_ active: String, pause: Bool = false) async -> ToolOutcome {
         let changed = ToolOutcome.error("Etkin YouTube sayfası değişti. İşlemi durdurdum.")
-        let jsFailure = ToolOutcome.error("YouTube açık ama oynatıcıya erişemedim. Brave’de Apple Events üzerinden JavaScript izni gerekebilir.")
+        let jsFailure = ToolOutcome.error(MusicReply.youtubeNeedsJavaScript)
         guard let page = M6.youtubePage(active) else {
             return .error("Etkin Brave sekmesinde bir YouTube videosu veya arama sonucu bulamadım.")
         }
@@ -742,7 +741,7 @@ extension MacToolExecutor {
             })()
             """
             guard let result = runJS(probe) else { return jsFailure }
-            if result == "ad" { return .ok("YouTube’da reklam var. Asıl videonun başladığını doğrulayamadım.") }
+            if result == "ad" { return .ok("YouTube’da önce reklam oynuyor, ardından video başlayacak.") }
             if pause, result == "paused" { videoStateChanged(false); return .ok("Video duraklatıldı.") }
             if let time = Double(result) {
                 if let prior = previous, time > prior,
@@ -753,7 +752,7 @@ extension MacToolExecutor {
                 previous = time
             }
         }
-        return .error(pause ? "Videonun durakladığını doğrulayamadım." : "Videonun başladığını doğrulayamadım. Brave otomatik oynatmayı engelliyor olabilir.")
+        return .error(pause ? "Videonun durduğundan emin olamadım, bir bakar mısın?" : MusicReply.videoDidNotStart)
     }
 
     private func browser(_ input: JSONValue, musicFallback: Bool = false) async -> ToolOutcome {
@@ -784,7 +783,7 @@ extension MacToolExecutor {
                 if action != "oynat" { return .ok("Brave’de doğrulanan adres: "+active) }
                 return await youtubePlayback(active)
             }
-            return .error("Brave’e açma isteği gitti ama hedef sekmeyi doğrulayamadım.")
+            return .error("Brave’de sayfayı açtım ama doğru sekmede olduğumdan emin olamadım, bir bakar mısın?")
         }
         guard let active = brave(getURL), M6.webURL(active) != nil else { return failure }
         if ["oynat","devam","duraklat"].contains(action) {

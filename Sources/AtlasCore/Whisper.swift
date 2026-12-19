@@ -48,7 +48,25 @@ public enum TranscriptFilter {
                 }
             }
         }
-        return trimmed
+        return collapseRepeatedSentences(trimmed)
+    }
+
+    /// Whisper sometimes writes the same short sentence twice ("Nasılsın? Nasılsın?"); keep one.
+    static func collapseRepeatedSentences(_ text: String) -> String {
+        var sentences: [String] = []
+        var current = ""
+        for character in text {
+            current.append(character)
+            if ".!?…".contains(character) {
+                sentences.append(current.trimmingCharacters(in: .whitespaces))
+                current = ""
+            }
+        }
+        let rest = current.trimmingCharacters(in: .whitespaces)
+        if !rest.isEmpty { sentences.append(rest) }
+        guard sentences.count >= 2 else { return text }
+        let keys = sentences.map { WakeWord.fold($0) }
+        return Set(keys).count == 1 ? sentences[0] : text
     }
 }
 
