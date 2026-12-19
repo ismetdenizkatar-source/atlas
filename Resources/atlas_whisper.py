@@ -25,7 +25,7 @@ def to_audio(raw: bytes) -> np.ndarray:
     return audio
 
 
-def transcribe(audio: np.ndarray) -> dict:
+def transcribe(audio: np.ndarray, preview: bool = False) -> dict:
     with LOCK:
         result = mlx_whisper.transcribe(
             audio,
@@ -51,7 +51,7 @@ def transcribe(audio: np.ndarray) -> dict:
     # Keep a standalone wake word local instead of replacing it with an
     # unrelated English hypothesis. Never grant a command this exception.
     wake_only = " ".join(s.get("text", "").strip() for s in segments).strip(" .,!?:…").casefold() == "atlas"
-    if segments and not wake_only and score(segments) < -0.65 and len(audio) <= 96000:
+    if not preview and segments and not wake_only and score(segments) < -0.65 and len(audio) <= 96000:
         with LOCK:
             other = mlx_whisper.transcribe(audio, path_or_hf_repo=MODEL, language="en",
                                            condition_on_previous_text=False, temperature=0.0)
@@ -83,7 +83,10 @@ class Handler(BaseHTTPRequestHandler):
             return
         try:
             length = int(self.headers.get("Content-Length", "0"))
-            self._send(200, transcribe(to_audio(self.rfile.read(length))))
+            preview = self.headers.get("X-Atlas-Wake") == "1"
+            self._send(200, transcribe(to_audio(self.rfile.read(length)), preview=preview))
+        except (BrokenPipeError, ConnectionResetError):
+            return
         except Exception as error:  # a bad request must not kill the server
             self._send(400, {"error": str(error)})
 

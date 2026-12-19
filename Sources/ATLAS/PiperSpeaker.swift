@@ -28,7 +28,7 @@ final class PiperSpeaker: NSObject, Speaker, AVAudioPlayerDelegate {
     var playbackSnapshot: (PlaybackReference?, TimeInterval) {
         (reference, player?.currentTime ?? 0)
     }
-    private var playContinuation: CheckedContinuation<Void, Never>?
+    private var playContinuation: CheckedContinuation<Bool, Never>?
     private var stopped = false
     private var reported = false
 
@@ -36,14 +36,51 @@ final class PiperSpeaker: NSObject, Speaker, AVAudioPlayerDelegate {
         self.paths = paths
         self.settings = settings
         super.init()
+        fallback.onGreetingStart = { [weak self] in self?.onGreetingStart?() }
     }
 
     var isInstalled: Bool { paths.isInstalled(fileExists: FileManager.default.fileExists(atPath:)) }
 
+    // Only the fixed acknowledgement is cached. User audio and replies
+    // never enter the cache. Never wait for a cold Piper process on wake.
+    private var greeting: (voice: VoiceChoice, speed: VoiceSpeed, data: Data)?
+    private var preparingGreeting: Task<Void,Never>?
+    private var startup: Task<Bool,Never>?
+    private var generation = 0
+    private var serverEpoch = 0
+    private var watchdog: Task<Void,Never>?
+    var onGreetingStart: (() -> Void)?
+
+    func prepareGreeting() {
+        guard isInstalled, preparingGreeting == nil else { return }
+        let voice = settings.voice, speed = settings.speed, epoch = serverEpoch
+        if greeting?.voice == voice, greeting?.speed == speed { return }
+        preparingGreeting = Task { [weak self] in
+            guard let self, !Task.isCancelled else { return }
+            defer { if self.serverEpoch == epoch { self.preparingGreeting = nil } }
+            guard await self.ensureServer(), !Task.isCancelled,
+                  self.settings.voice == voice, self.settings.speed == speed,
+                  let data = await self.synthesize(VoiceLoop.efendim),
+                  !Task.isCancelled, self.serverEpoch == epoch,
+                  let audio = try? AVAudioPlayer(data:data),
+                  audio.duration.isFinite, audio.duration > 0, audio.duration < 4 else { return }
+            self.greeting = (voice,speed,data)
+        }
+    }
+
     func speak(_ text: String) async {
+        stop()
+        let turn = generation
         stopped = false
         onSpeech?(text)
-        // Keep English titles on a native English voice instead of spelling them in Turkish.
+        if text == VoiceLoop.efendim {
+            if let greeting, greeting.voice == settings.voice, greeting.speed == settings.speed,
+               await play(greeting.data, greeting:true) { return }
+            guard turn == generation, !stopped else { return }
+            prepareGreeting()
+            await fallback.speak(text)
+            return
+        }
         if let title = SpeechText.englishTitle(text) {
             await fallback.speak(title,language:"en-US")
             return
@@ -51,32 +88,39 @@ final class PiperSpeaker: NSObject, Speaker, AVAudioPlayerDelegate {
         let chunks = SpeechText.chunks(text)
         guard !chunks.isEmpty else { return }
         guard await ensureServer() else {
-            if !stopped { await fallback.speak(text) }
+            if turn == generation, !stopped { await fallback.speak(text) }
             return
         }
-
-        guard !stopped else { return }
-        defer { next?.cancel(); next = nil }
+        guard turn == generation, !stopped else { return }
+        defer {
+            if turn == generation {
+                next?.cancel()
+                next = nil
+            }
+        }
         next = Task { await self.synthesize(chunks[0]) }
         for index in chunks.indices {
-            guard !stopped else { return }
-            guard let audio = await next?.value, !stopped else {
-                guard !stopped else { return }
+            guard turn == generation, !stopped else { return }
+            guard let audio = await next?.value, turn == generation, !stopped else {
+                guard turn == generation, !stopped else { return }
                 report(Self.failed)
-                if !stopped { await fallback.speak(chunks[index...].joined(separator: " ")) }
+                await fallback.speak(chunks[index...].joined(separator: " "))
                 return
             }
             next = index + 1 < chunks.count ? Task { await self.synthesize(chunks[index + 1]) } : nil
-            await play(audio)
+            if !(await play(audio)), turn == generation, !stopped {
+                await fallback.speak(chunks[index])
+            }
         }
     }
 
     func stop() {
+        generation &+= 1
         stopped = true
         player?.volume = 0
         player?.stop()
         next?.cancel()
-        resumePlay()
+        resumePlay(false)
         fallback.stop()
     }
 
@@ -86,6 +130,13 @@ final class PiperSpeaker: NSObject, Speaker, AVAudioPlayerDelegate {
     }
 
     func shutdown() {
+        stop()
+        serverEpoch &+= 1
+        startup?.cancel()
+        startup = nil
+        preparingGreeting?.cancel()
+        preparingGreeting = nil
+        greeting = nil
         if let process, process.isRunning { process.terminate() }
         process = nil
     }
@@ -97,6 +148,16 @@ final class PiperSpeaker: NSObject, Speaker, AVAudioPlayerDelegate {
     }
 
     private func ensureServer() async -> Bool {
+        if let startup { return await startup.value }
+        let epoch = serverEpoch
+        let task = Task { await self.startServer() }
+        startup = task
+        let ready = await task.value
+        if epoch == serverEpoch { startup = nil }
+        return ready && epoch == serverEpoch
+    }
+
+    private func startServer() async -> Bool {
         guard isInstalled else {
             report(Self.notInstalled)
             return false
@@ -104,6 +165,7 @@ final class PiperSpeaker: NSObject, Speaker, AVAudioPlayerDelegate {
         if let process, process.isRunning { return true }
         if await healthy() { return true }
 
+        guard !Task.isCancelled else { return false }
         let server = Process()
         server.executableURL = paths.python
         server.arguments = paths.serverArguments(voice: settings.voice, port: PiperPaths.port)
@@ -117,11 +179,11 @@ final class PiperSpeaker: NSObject, Speaker, AVAudioPlayerDelegate {
         }
         process = server
 
-        for _ in 0..<40 {
-            if stopped { return false }
+        for _ in 0..<160 {
+            if Task.isCancelled { return false }
             if await healthy() { return true }
             if !server.isRunning { break }
-            try? await Task.sleep(nanoseconds: 500_000_000)
+            try? await Task.sleep(nanoseconds: 125_000_000)
         }
         report(Self.failed)
         return false
@@ -140,31 +202,50 @@ final class PiperSpeaker: NSObject, Speaker, AVAudioPlayerDelegate {
         return result.0
     }
 
-    private func play(_ data: Data) async {
-        guard !stopped, let player = try? AVAudioPlayer(data: data) else { return }
+    private func play(_ data: Data, greeting: Bool = false) async -> Bool {
+        guard !stopped, playContinuation == nil,
+              let player = try? AVAudioPlayer(data: data),
+              player.duration.isFinite, player.duration > 0, player.duration <= 180 else { return false }
         reference = PlaybackReference(wav: data)
         self.player = player
         player.isMeteringEnabled = true
         player.delegate = self
-        await withCheckedContinuation { continuation in
+        return await withCheckedContinuation { continuation in
             playContinuation = continuation
-            if !player.play() { resumePlay() }
+            guard player.play() else { resumePlay(false); return }
+            if greeting { onGreetingStart?() }
+            let limit = UInt64((player.duration + 1) * 1_000_000_000)
+            watchdog = Task { [weak self, weak player] in
+                do { try await Task.sleep(nanoseconds:limit) } catch { return }
+                guard let self, let player, self.player === player else { return }
+                self.resumePlay(true)
+            }
         }
     }
 
-    private func resumePlay() {
+    private func resumePlay(_ success: Bool) {
+        watchdog?.cancel()
+        watchdog = nil
         player?.delegate = nil
+        player?.stop()
         player = nil
         reference = nil
         let continuation = playContinuation
         playContinuation = nil
-        continuation?.resume()
+        continuation?.resume(returning:success)
     }
 
     nonisolated func audioPlayerDidFinishPlaying(_ player: AVAudioPlayer, successfully flag: Bool) {
         Task { @MainActor in
             guard self.player === player else { return }
-            self.resumePlay()
+            self.resumePlay(flag)
+        }
+    }
+
+    nonisolated func audioPlayerDecodeErrorDidOccur(_ player: AVAudioPlayer, error: Error?) {
+        Task { @MainActor in
+            guard self.player === player else { return }
+            self.resumePlay(false)
         }
     }
 }

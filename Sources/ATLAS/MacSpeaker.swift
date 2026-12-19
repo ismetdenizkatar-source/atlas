@@ -5,6 +5,8 @@ import AtlasCore
 @MainActor
 final class MacSpeaker: NSObject, Speaker, AVSpeechSynthesizerDelegate {
     private let synthesizer = AVSpeechSynthesizer()
+    var onGreetingStart: (() -> Void)?
+    private var timeout: Task<Void,Never>?
     private var current: AVSpeechUtterance?
     private var continuation: CheckedContinuation<Void, Never>?
 
@@ -29,6 +31,13 @@ final class MacSpeaker: NSObject, Speaker, AVSpeechSynthesizerDelegate {
         await withCheckedContinuation { continuation in
             self.continuation = continuation
             synthesizer.speak(utterance)
+            if text == VoiceLoop.efendim {
+                timeout = Task { [weak self, weak utterance] in
+                    do { try await Task.sleep(nanoseconds:2_000_000_000) } catch { return }
+                    guard let self, let utterance, self.current === utterance else { return }
+                    self.stop()
+                }
+            }
         }
     }
 
@@ -39,6 +48,8 @@ final class MacSpeaker: NSObject, Speaker, AVSpeechSynthesizerDelegate {
     }
 
     private func resume() {
+        timeout?.cancel()
+        timeout = nil
         let continuation = self.continuation
         self.continuation = nil
         continuation?.resume()
@@ -48,6 +59,13 @@ final class MacSpeaker: NSObject, Speaker, AVSpeechSynthesizerDelegate {
         guard utterance === current else { return }
         current = nil
         resume()
+    }
+
+    nonisolated func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didStart utterance: AVSpeechUtterance) {
+        Task { @MainActor in
+            guard self.current === utterance, utterance.speechString == VoiceLoop.efendim else { return }
+            self.onGreetingStart?()
+        }
     }
 
     nonisolated func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didFinish utterance: AVSpeechUtterance) {
