@@ -174,3 +174,21 @@ extension VoiceLoopTests {
         XCTAssertEqual(speaker.spoken, ["Duraklatıldı."])
     }
 }
+
+extension VoiceLoopTests {
+    func testWakeAgainAfterFollowUpTimesOut() async {
+        let speaker = FakeSpeaker()
+        let listener = FakeListener(["Atlas.", nil, "Atlas!", "saat kaç", nil])
+        let start = Date()
+        var checks = 0
+        let loop = makeLoop(listener, speaker, now: {
+            checks += 1
+            return start.addingTimeInterval(Double(checks))
+        })
+        await loop.runListeningMode(until: start.addingTimeInterval(5))
+        XCTAssertEqual(speaker.spoken, ["Efendim?", "Efendim?", "Cevap: saat kaç"])
+        XCTAssertEqual(events.filter { $0 == .awakened }.count, 2)
+        XCTAssertEqual(asked, ["saat kaç"])
+        XCTAssertEqual(listener.timeouts, [55, 8, 55, 8, 8])
+    }
+}
