@@ -21,9 +21,15 @@ extension SongOption {
         guard let title = sharedTitle(options) else { return nil }
         var raw = input
         if case .command(let rest) = WakeWord.parse(input) { raw = rest }
-        let artist = raw.replacingOccurrences(of:#"(?i)(?:['’](?:den|dan|ten|tan|i|ı|u|ü|yi|yı|yu|yü))?(?:\s+(?:çal|aç|çalar mısın|açar mısın))?[!.…]*$"#,with:"",options:.regularExpression)
-        guard let name = M6.shortSongFragment(artist), !M6.tracksMatch(title,name),
+        // A new app/volume command must not be sent as an artist search.
+        guard WakeWord.fold(raw).range(of:#" (?:aç|açar mısın|açabilir misin)$"#,options:.regularExpression) == nil else { return nil }
+        let artist = raw.replacingOccurrences(of:#"(?i)(?:['’](?:den|dan|ten|tan|i|ı|u|ü|yi|yı|yu|yü))?(?:\s+(?:çal|çalar mısın))?[!.…]*$"#,with:"",options:.regularExpression)
+        guard let name = M6.shortSongFragment(artist),
               !["ilkini","ikincisi","üçüncüsü","dördüncüsü","başkası","başka","diğeri","hiçbiri"].contains(WakeWord.fold(name)) else { return nil }
+        if M6.tracksMatch(title,name) {
+            let key = SongMatcher.key(name), wanted = SongMatcher.key(title)
+            return key != wanted && (key.hasSuffix(wanted) || key.hasPrefix(wanted)) ? name : nil
+        }
         // The requested artist need not be among Apple's first results.
         return M6.cleanSong(name + " " + title)
     }
@@ -39,7 +45,7 @@ extension M6 {
               s.range(of:#"^[\p{L}\p{M}][\p{L}\p{M}\p{N} '&’.-]*$"#,options:.regularExpression) != nil,
               !s.contains(".."), !s.contains(".com"),
               !["boş ver","sağ ol","bir dakika","bir saniye","nasılsın","iyi geceler","bilmiyorum","istemiyorum","tamam","sağol","selam","merhaba","teşekkürler","devam et","bir şey","neyse","anlamadım"].contains(q),
-              Set(words).isDisjoint(with:["evet","hayır","yok","iptal","vazgeç","vazgeçtim","kalsın","bekle","dur","durdur","kapat","aç","çal","sus","ses","hava","saat","mikrofon","mikrofonu","dinleme","izin","açık","teşekkür","atlas","ben","benim","bana","ne","nasıl","neden","niye","kim","nedir","hangi","mı","mi","musun","mısın","anlamadın","arama","telefon","mesaj","not","takvim","şifre","adres","alarm","şarkı","şarkıyı","lütfen","kapatır","durdurur","yap","göster","gönder","anlat","bugün","yarın","dün","tarifi","açar","çalma","uygulama","spotify"])
+              Set(words).isDisjoint(with:["evet","hayır","yok","iptal","vazgeç","vazgeçtim","kalsın","bekle","dur","durdur","kapat","aç","çal","sus","ses","sesi","hava","saat","mikrofon","mikrofonu","dinleme","izin","açık","teşekkür","atlas","ben","benim","bana","ne","nasıl","neden","niye","kim","nedir","hangi","mı","mi","musun","mısın","anlamadın","arama","telefon","mesaj","not","takvim","şifre","adres","alarm","şarkı","şarkıyı","lütfen","kapatır","durdurur","yap","göster","gönder","anlat","bugün","yarın","dün","tarifi","açar","çalma","uygulama","spotify"])
         else { return nil }
         return s
     }
@@ -67,8 +73,10 @@ extension M6 {
 
     static func accessibilityReply(_ text: String, recentMusic: Bool, trusted: Bool?) -> String? {
         let q = WakeWord.fold(text)
-        guard let trusted, q.contains("erişilebilirlik") ||
-            (recentMusic && (q.contains("izin") || q.contains("izn"))) else { return nil }
+        let access = q.contains("erişilebilirlik")
+        let permission = q.split(separator:" ").contains { $0.hasPrefix("izin") || $0.hasPrefix("izn") }
+        guard let trusted, access || (recentMusic && permission &&
+              !["mikrofon","brave","kamera","otomasyon","ekran"].contains(where:q.contains)) else { return nil }
         guard !["ver","kapat","ayarları","ayarlara","göster","ayarla"].contains(where:q.contains) else { return nil }
         if trusted { return "macOS şu an çalışan ATLAS’a Erişilebilirlik izni veriyor. Bu izin tek başına Müzik aramasının sonucunu doğrulamıyor." }
         return "macOS şu an çalışan ATLAS’a Erişilebilirlik erişimi bildirmiyor. Ayarlarda izin açık görünse de bu kopya arama kutusunu denetleyemiyor. Apple katalog araması bu izinden bağımsız çalışıyor."

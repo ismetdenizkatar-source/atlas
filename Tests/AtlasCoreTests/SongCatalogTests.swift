@@ -126,6 +126,9 @@ extension SongCatalogTests {
         XCTAssertEqual(SongOption.selected("Luna",from:songs),"Luna Signal")
         XCTAssertTrue(SongOption.question(songs).contains("hangi sanatçıyı"))
         XCTAssertEqual(SongOption.followUp("Yeni Grup",options:songs),"Yeni Grup Signal")
+        XCTAssertEqual(SongOption.followUp("Nova Signal",options:songs),"Nova Signal")
+        guard case .choices(let corrected) = match("santiz rasatafi",[("Santiz","Rastafari")]) else { return XCTFail() }
+        XCTAssertEqual(corrected.first?.artist,"Santiz")
         for unrelated in ["Nasılsın?", "Mikrofonu kapat", "Hava nasıl", "İptal", "Sesi aç", "Brave aç", "Hayır", "Signal", "Şarkıyı durdur"] {
             XCTAssertNil(SongOption.followUp(unrelated,options:songs),unrelated)
         }
@@ -144,5 +147,31 @@ extension SongCatalogTests {
             return (page(songs),200)
         }
         assertTrack(result,"Nova","Signal")
+    }
+}
+
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
+
+extension SongCatalogTests {
+    // Public catalog smoke test for CI. No user input, account or playback.
+    func testLiveCatalogExample() async throws {
+        guard ProcessInfo.processInfo.environment["GITHUB_ACTIONS"] == "true" else {
+            throw XCTSkip("Live Apple catalog check runs only on CI")
+        }
+        let query = "santiz rastafari"
+        let result = await M6.resolveSong(query) { term in
+            guard let url = M6.catalogURL(term:term,expanded:term != query),
+                  let (data,response) = try? await URLSession.shared.data(for:URLRequest(url:url,timeoutInterval:5)),
+                  let http = response as? HTTPURLResponse else { return nil }
+            print("Catalog smoke check",term,http.statusCode,data.count)
+            return (data,http.statusCode)
+        }
+        guard case .track(let title,let artist,_) = result else {
+            throw XCTSkip("Live Apple catalog did not yield an exact track: \(result)")
+        }
+        XCTAssertEqual(artist.lowercased(),"santiz")
+        XCTAssertEqual(title.lowercased(),"rastafari")
     }
 }

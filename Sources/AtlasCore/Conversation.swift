@@ -98,7 +98,7 @@ public final class Conversation {
 
         // The tool calls themselves are not kept, so record what was done; otherwise ATLAS later "forgets" its own actions.
         guard revision == generation, !Task.isCancelled else { return "" }
-        if session != nil, actions.isEmpty, pendingArtist == nil, pendingSongs == nil,
+        if session != nil, actions.isEmpty || actions.last?.hasPrefix("[İşlem: muzik →") == true, pendingArtist == nil, pendingSongs == nil,
            let fragment = M6.shortSongFragment(text) {
             lastFragment = (fragment,Date())
         }

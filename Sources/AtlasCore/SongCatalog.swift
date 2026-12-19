@@ -208,6 +208,7 @@ struct SongMatcher {
             for (a,t) in [(left,right),(right,left)] {
                 if t == title && Self.close(a,artist) { return .corrected }
                 if a == artist && Self.close(t,title) { return .corrected }
+                if a == artist && t.prefix(2) == title.prefix(2) && Self.close(t,title,correction:true) { uncertain = true }
                 if Self.close(a,artist) && Self.close(t,title) { uncertain = true }
             }
         }
@@ -216,7 +217,7 @@ struct SongMatcher {
         return .none
     }
 
-    func rank(_ page: SongPage) -> (result: M6.CatalogResult, exact: Bool) {
+    fileprivate func rank(_ page: SongPage) -> (result: M6.CatalogResult, exact: Bool) {
         var best = Confidence.none
         var matches: [String:SongPage.Row] = [:]
         var order: [String] = []
