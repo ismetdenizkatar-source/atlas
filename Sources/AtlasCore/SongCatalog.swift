@@ -8,15 +8,16 @@ public struct SongOption: Equatable, Sendable {
     static func selected(_ reply: String, from options: [SongOption]) -> String? {
         var input = reply
         if case .command(let rest) = WakeWord.parse(reply) { input = rest }
+        input = input.replacingOccurrences(of:#"(?i)\s+(?:çal|aç|çalar mısın|açar mısın)[.!?,…\s]*$"#, with:"",options:.regularExpression)
         let q = WakeWord.fold(input)
         if options.count == 1, ["evet","evet çal","çal","olur"].contains(q) { return options.first?.query }
-        let ordinals = [["1","bir","birinci","birincisi","ilki","ilkini","birincisini"],
-                        ["2","iki","ikinci","ikincisi","ikincisini"],
-                        ["3","üç","üçüncü","üçüncüsü","üçüncüsünü"]]
+        let ordinals = [["1","bir","birinci","birincisi","ilki","ilkini","birincisini","birinciyi"],
+                        ["2","iki","ikinci","ikincisi","ikincisini","ikinciyi"],
+                        ["3","üç","üçüncü","üçüncüsü","üçüncüsünü","üçüncüyü"]]
         if let i = ordinals.firstIndex(where: { $0.contains(q) }), options.indices.contains(i) {
             return options[i].query
         }
-        let key = SongMatcher.key(input)
+        let key = SongMatcher.key(q.replacingOccurrences(of:#"['’](?:i|ı|u|ü|yi|yı|yu|yü)$"#,with:"",options:.regularExpression))
         guard !key.isEmpty else { return nil }
         let matches = options.filter { song in
             [song.artist, song.title, song.query, song.title + " " + song.artist].contains { SongMatcher.key($0) == key }
@@ -140,7 +141,7 @@ private struct SongMatcher {
     private static func sounds(_ text: String) -> String {
         var result = text
         for (from,to) in [("ph","f"),("ck","k"),("sh","s"),("ch","c"),("ee","i"),
-                          ("ea","e"),("io","yo"),("w","v"),("q","k"),("z","s")] {
+                          ("ea","e"),("io","yo"),("cr","kr"),("iy","i"),("w","v"),("q","k"),("z","s")] {
             result = result.replacingOccurrences(of:from, with:to)
         }
         return result
@@ -171,7 +172,7 @@ private struct SongMatcher {
     }
 
     private enum Confidence: Int {
-        case none, similarTitle, uncertainPair, corrected, title, exact
+        case none, similarTitle, uncertainPair, artistOnly, version, corrected, title, exact
     }
 
     private func confidence(_ song: SongOption) -> Confidence {
@@ -179,6 +180,15 @@ private struct SongMatcher {
         guard !whole.isEmpty, !title.isEmpty, !artist.isEmpty else { return .none }
         if whole == title + artist || whole == artist + title { return .exact }
         if whole == title { return .title }
+        if whole == artist { return .artistOnly }
+        // Keep alternate versions available, but never silently replace
+        // a studio recording with a live, remixed or remastered version.
+        if let i = song.title.firstIndex(where: { $0 == "(" || $0 == "[" }) {
+            let base = Self.key(String(song.title[..<i]))
+            if !base.isEmpty, whole == base || whole == base + artist || whole == artist + base {
+                return .version
+            }
+        }
         var uncertain = false
         for (left,right) in splits {
             for (a,t) in [(left,right),(right,left)] {
@@ -202,7 +212,7 @@ private struct SongMatcher {
             let key = Self.key(row.song.artist) + "|" + Self.key(row.song.title)
             if matches[key]?.native == nil { matches[key] = row }
         }
-        let exact = best == .exact || best == .title
+        let exact = best == .exact || best == .title || best == .artistOnly
         guard !matches.isEmpty else { return (page.incomplete || page.capped ? .unknown : .missing, false) }
         guard matches.values.allSatisfy({ $0.native != nil }) else { return (.unknown, true) }
         if matches.count > 1 || best.rawValue < Confidence.corrected.rawValue || (page.incomplete && !exact) {

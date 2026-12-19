@@ -150,14 +150,15 @@ public final class Conversation {
         }
         let requestText = window.last?.text ?? ""
         var song = M6.directSong(requestText)
-        if let choices, Date().timeIntervalSince(choices.date) < 30, song == nil {
+        if let choices, Date().timeIntervalSince(choices.date) < 30 {
             if ["hayır","iptal","vazgeç","hiçbiri","boş ver"].contains(WakeWord.fold(requestText)) {
                 return ("Tamam, çalmıyorum.", [])
             }
-            song = SongOption.selected(requestText,from:choices.options)
+            song = SongOption.selected(requestText,from:choices.options) ?? song
         }
-        if let artist, Date().timeIntervalSince(artist.date) < 20, song == nil {
-            song = M6.continuedSong(artist: artist.name, reply: requestText)
+        if let artist, Date().timeIntervalSince(artist.date) < 20,
+           !M6.wantsVideo(requestText), !requestText.contains("'"), !requestText.contains("’") {
+            song = M6.continuedSong(artist: artist.name, reply: song ?? requestText) ?? song
         }
         if executor is SessionContext, let query = song {
             try Task.checkCancellation()

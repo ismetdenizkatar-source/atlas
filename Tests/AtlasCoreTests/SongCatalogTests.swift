@@ -30,7 +30,7 @@ final class SongCatalogTests: XCTestCase {
     func testGenericSpellingAndSoundWithEitherOrder() {
         for (heard,artist,title) in [
             ("Santis Rastafari","Santiz","Rastafari"),("Rastafari Saintiz","Santiz","Rastafari"),
-            ("Adela Love Song","Adele","Lovesong"),("Radyoh ed Creep","Radiohead","Creep"),
+            ("Radiohead Kriyp","Radiohead","Creep"),("Adela Love Song","Adele","Lovesong"),("Radyoh ed Creep","Radiohead","Creep"),
             ("Judgment Day Stealth","Stealth","Judgement Day"),("Johnny Cash Hutr","Johnny Cash","Hurt"),
             ("ISIK SON SARKI","Işık","Son Şarkı"),("Midnight Signal Fonetik","Phonetik","Midnight Signal"),
             ("Nova Sun Starligh","Nova Sun","Starlight"),("Santis Blue Moon","Santiz","Blue Moon")
@@ -58,6 +58,8 @@ final class SongCatalogTests: XCTestCase {
             XCTAssertEqual(options.map(\.artist),["Lina","Luna"])
             XCTAssertEqual(SongOption.selected("Luna",from:options),"Luna Rain")
             XCTAssertEqual(SongOption.selected("Atlas, ikincisi",from:options),"Luna Rain")
+            XCTAssertEqual(SongOption.selected("İkinciyi çal.",from:options),"Luna Rain")
+            XCTAssertEqual(SongOption.selected("Luna’yı aç.",from:options),"Luna Rain")
             XCTAssertNil(SongOption.selected("Rain",from:options))
             XCTAssertNil(SongOption.selected("Evet",from:options))
         }
@@ -65,6 +67,15 @@ final class SongCatalogTests: XCTestCase {
             guard case .choices(let options) = match(request,[("Luna","Starlight")]) else { return XCTFail(request) }
             XCTAssertEqual(SongOption.selected("Evet",from:options),"Luna Starlight")
         }
+    }
+
+    func testArtistAndVersionsAreNotCatalogMisses() {
+        let versions = [("Delta","North (Live)"),("Delta","Rain (2024 Remaster)")]
+        guard case .choices(let songs) = match("Delta",versions) else { return XCTFail() }
+        XCTAssertEqual(songs.count,2)
+        guard case .choices(let live) = match("Delta North",versions) else { return XCTFail() }
+        XCTAssertEqual(live.first?.title,"North (Live)")
+        assertTrack(match("Delta North",versions + [("Delta","North")]),"Delta","North")
     }
 
     func testRecoverRecordingAbsentFromInitialSearch() async {
