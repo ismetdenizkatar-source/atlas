@@ -405,6 +405,107 @@ extension MacToolExecutor {
         } catch { return false }
     }
 
+    /// Only send keys to Music's own process while it is frontmost. Never
+    /// type into a generic text field, transfer focus to another app or
+    /// replace the user's clipboard.
+    private func submitMusicSearch(_ query: String) async -> Bool {
+        guard AXIsProcessTrusted(), !cancelled, !Task.isCancelled,
+              let target = NSWorkspace.shared.frontmostApplication,
+              target.bundleIdentifier == "com.apple.Music" else { return false }
+        let pid = target.processIdentifier
+        let app = AXUIElementCreateApplication(pid)
+        AXUIElementSetMessagingTimeout(app, 0.2)
+        func active() -> Bool {
+            !Task.isCancelled && !cancelled && target.isActive &&
+            NSWorkspace.shared.frontmostApplication?.processIdentifier == pid
+        }
+        func attribute(_ el: AXUIElement, _ key: String) -> CFTypeRef? {
+            var value: CFTypeRef?
+            guard AXUIElementCopyAttributeValue(el,key as CFString,&value) == .success else { return nil }
+            return value
+        }
+        func element(_ key: String) -> AXUIElement? {
+            guard let obj = attribute(app,key), CFGetTypeID(obj) == AXUIElementGetTypeID() else { return nil }
+            return (obj as! AXUIElement)
+        }
+        func searchField() -> AXUIElement? {
+            guard active(), let el = element(kAXFocusedUIElementAttribute) else { return nil }
+            var owner: pid_t = 0
+            guard AXUIElementGetPid(el,&owner) == .success, owner == pid else { return nil }
+            let role = attribute(el,kAXRoleAttribute) as? String
+            let subrole = attribute(el,kAXSubroleAttribute) as? String
+            let label = (attribute(el,kAXPlaceholderValueAttribute) as? String ?? "").lowercased()
+            guard role == "AXSearchField" || (role == "AXTextField" &&
+                (subrole == "AXSearchField" || ["ara","arama","search"].contains(label))) else { return nil }
+            return el
+        }
+        func key(_ code: CGKeyCode, command: Bool = false) {
+            guard active() else { return }
+            for down in [true,false] {
+                let event = CGEvent(keyboardEventSource:nil,virtualKey:code,keyDown:down)
+                event?.flags = command ? .maskCommand : []
+                event?.postToPid(pid)
+            }
+        }
+        key(3, command:true) // Cmd-F
+        var field: AXUIElement?
+        for _ in 0..<10 {
+            try? await Task.sleep(nanoseconds: 70_000_000)
+            guard active() else { return false }
+            if let match = searchField() { field = match; break }
+        }
+        guard field != nil else { return false }
+        // Prefer the Apple Music search scope if a scope selector is exposed.
+        if let window = element(kAXFocusedWindowAttribute) {
+            let deadline = ProcessInfo.processInfo.systemUptime + 0.30
+            var queue = [window]
+            var index = 0
+            while index < queue.count, ProcessInfo.processInfo.systemUptime < deadline, active() {
+                let item = queue[index]
+                index += 1
+                let role = attribute(item,kAXRoleAttribute) as? String ?? ""
+                if ["AXRadioButton","AXTab"].contains(role),
+                   (attribute(item,kAXTitleAttribute) as? String) == "Apple Music" {
+                    if (attribute(item,kAXValueAttribute) as? NSNumber)?.intValue != 1 {
+                        _ = AXUIElementPerformAction(item,kAXPressAction as CFString)
+                        try? await Task.sleep(nanoseconds: 100_000_000)
+                        key(3, command:true)
+                        try? await Task.sleep(nanoseconds: 90_000_000)
+                    }
+                    break
+                }
+                if let kids = attribute(item,kAXChildrenAttribute) as? [AXUIElement] {
+                    queue += kids.prefix(max(0, 250 - queue.count))
+                }
+            }
+        }
+        guard let input = searchField() else { return false }
+        let value = query as CFString
+        let set = AXUIElementSetAttributeValue(input,kAXValueAttribute as CFString,value)
+        try? await Task.sleep(nanoseconds: 80_000_000)
+        guard let focused = searchField(), CFEqual(focused,input) else { return false }
+        if set != .success || (attribute(focused,kAXValueAttribute) as? String) != query {
+            // Some versions only update the search model after keyboard input.
+            key(0, command:true)
+            try? await Task.sleep(nanoseconds: 60_000_000)
+            guard let current = searchField(), CFEqual(current,input) else { return false }
+            for character in query {
+                guard active() else { return false }
+                let units = Array(String(character).utf16)
+                for down in [true,false] {
+                    let event = CGEvent(keyboardEventSource:nil,virtualKey:0,keyDown:down)
+                    event?.keyboardSetUnicodeString(stringLength:units.count,unicodeString:units)
+                    event?.postToPid(pid)
+                }
+            }
+            try? await Task.sleep(nanoseconds: 140_000_000)
+        }
+        guard let current = searchField(), CFEqual(current,input),
+              (attribute(current,kAXValueAttribute) as? String) == query else { return false }
+        key(36) // Return
+        return true
+    }
+
     /// Optional extra check of the current Music search. Use existing access
     /// only. Neither the accessibility tree nor the titles leave the Mac.
     private func visibleMusicMatch(_ query: String) -> Bool {
@@ -444,7 +545,12 @@ extension MacToolExecutor {
         guard let search = M6.musicSearch(query), await openMusic(search) else {
             return .error("Müzik uygulamasında genel aramayı açamadım.")
         }
+        try? await Task.sleep(nanoseconds: 180_000_000)
+        guard !Task.isCancelled, !cancelled else { return denied() }
+        let submitted = await submitMusicSearch(query)
         let opened = ProcessInfo.processInfo.systemUptime
+        let searchStatus = submitted ? "Müzik’te arama metnini doğrulayıp gönderdim." :
+            (AXIsProcessTrusted() ? "Müzik’te arama alanını doğrulayamadım." : "Arama alanını denetlemek için ATLAS’a Erişilebilirlik izni gerekiyor.")
         // Public catalog metadata supplements the native search. A network
         // failure or an incomplete response is not a negative search result.
         var parts = URLComponents(string:"https://itunes.apple.com/search")!
@@ -454,19 +560,20 @@ extension MacToolExecutor {
         guard let url = parts.url,
               let (data,response) = try? await URLSession.shared.data(for:URLRequest(url:url,timeoutInterval:8)),
               let http = response as? HTTPURLResponse else {
-            return .error("Apple Music aramasını açtım ama katalog yanıt vermedi.")
+            return .error(searchStatus + " Apple kataloğu yanıt vermedi.")
         }
         let remaining = 1.0 - (ProcessInfo.processInfo.systemUptime - opened)
         if remaining > 0 { try? await Task.sleep(nanoseconds: UInt64(remaining * 1_000_000_000)) }
         guard !Task.isCancelled, !cancelled else { return denied() }
         switch M6.catalogResult(data, status:http.statusCode, query:query) {
         case .unknown:
-            return .error("Apple Music araması açık. Katalog sonucunu doğrulayamadım.")
+            return .error(searchStatus + " Katalog sonucu belirsiz.")
         case .missing:
             if visibleMusicMatch(query) {
                 return .ok("Apple Music aramasında eşleşme görünüyor. Oynatmayı doğrulayamadım.")
             }
             guard !Task.isCancelled, !cancelled else { return denied() }
+            guard submitted else { return .error(searchStatus + " Apple aramasını doğrulayamadığım için YouTube’a geçmedim.") }
             let video = await browser(["islem":"oynat","deger":.string(query)], musicFallback:true)
             let message = "Apple kataloğunda eşleşme bulamadım. " + video.text
             return ToolOutcome(text:message, isError:video.isError)

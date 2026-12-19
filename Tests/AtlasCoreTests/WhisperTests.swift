@@ -213,7 +213,7 @@ final class PlaybackInterruptionTests: XCTestCase {
         try XCTUnwrap(PlaybackReference(wav: WAVEncoder.pcm16(samples: samples, sampleRate: 16000)))
     }
 
-    func testQuietCallAcrossConsonantGapCutsBeforeWhisper() throws {
+    func testQuietCallAcrossConsonantGapNominatesCandidate() throws {
         let ref = try makeReference(signal(16000, seed: 42, amplitude: 0.5))
         var gate = SpeechInterruption()
         let frame = signal(160, seed: 846, amplitude: 0.018)
@@ -316,10 +316,33 @@ extension ListeningRegressionTests {
     }
 
     func testPromptLeakCannotBecomeAChatTurn() {
+        XCTAssertNil(TranscriptFilter.clean("İngilizce karışık konuşma."))
+        XCTAssertNil(TranscriptFilter.clean("Atlas, İngilizce karışık konuşma."))
         XCTAssertNil(TranscriptFilter.clean("İngilizce karışık."))
         XCTAssertNil(TranscriptFilter.clean("İngilizce karışık!"))
         XCTAssertNil(TranscriptFilter.clean("Atlas, İngilizce karışık."))
         XCTAssertNotNil(TranscriptFilter.clean("Türkçe ve İngilizce karışık konuşabilir miyiz?"))
         XCTAssertNotNil(TranscriptFilter.clean("Eline sağlık."))
+    }
+}
+
+extension PlaybackInterruptionTests {
+    func testLoudAudioMustPassWakeVerification() {
+        var gate = SpeechInterruption()
+        let burst = [Float](repeating: 0.05, count: 1600)
+        XCTAssertTrue(gate.pushSpeaking(burst, floor: 0.001, reference: nil, position: 0))
+        XCTAssertNil(gate.verificationWindow)
+        _ = gate.pushSpeaking(Array(repeating: 0, count: 9920), floor: 0.001, reference: nil, position: 0)
+        XCTAssertEqual(gate.verificationWindow?.count, 11520)
+        let answer = "İyiyim, teşekkür ederim. Sen nasılsın?"
+        for noise in [nil, "", "Sen nasılsın?", "İngilizce karışık konuşma.", "Frost.", "Rastafari"] as [String?] {
+            XCTAssertFalse(SpeechInterruption.confirmsWake(noise, playback:answer))
+        }
+        XCTAssertFalse(SpeechInterruption.confirmsWake("Atlas", playback:"Ben Atlas, buradayım."))
+        XCTAssertFalse(SpeechInterruption.confirmsWake("Atlas dur", playback:"Atlas, dur diyebilirsin."))
+        XCTAssertTrue(SpeechInterruption.confirmsWake("Atlas!", playback:answer))
+        XCTAssertTrue(SpeechInterruption.confirmsWake("Atlas, dur.", playback:answer))
+        XCTAssertEqual(gate.take().count,11520)
+        XCTAssertNil(gate.verificationWindow)
     }
 }

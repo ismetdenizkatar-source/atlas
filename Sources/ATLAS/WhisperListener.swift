@@ -47,13 +47,16 @@ final class WhisperServer {
         return false
     }
 
-    func transcribe(_ wav: Data) async throws -> String? {
+    func transcribe(_ wav: Data, checkingWake: Bool = false) async throws -> String? {
         let result = try await session.data(for: WhisperRequest.transcribe(wav: wav, port: WhisperRequest.port))
         guard (result.1 as? HTTPURLResponse)?.statusCode == 200, let raw = WhisperRequest.parse(result.0) else {
             throw URLError(.cannotParseResponse)
         }
         guard let text = TranscriptFilter.clean(raw) else { return nil }
         let score = (try? JSONDecoder().decode(JSONValue.self,from:result.0))?["avg_logprob"]?.doubleValue
+        if checkingWake {
+            guard let score, score >= -0.85 else { return nil }
+        }
         if let score, score < -1.0 {
             // An uncertain wake-only transcript may prompt locally, never run a command.
             if score >= -1.3, WakeWord.parse(text) == .wakeOnly { return "Atlas" }
@@ -89,8 +92,20 @@ final class WhisperListener: Listener {
     var onLevel: ((Double) -> Void)?
     var playback = ""
     var playbackSnapshot: (() -> (PlaybackReference?, TimeInterval))?
+    private var verification: Task<Void, Never>?
+    private var speechEpoch = 0
+    private var confirmedHandoff = false
+    private var suppressTailUntil: TimeInterval = 0
     var interrupt: (() -> Void)? {
-        didSet { interruption.resetMonitor() }
+        didSet {
+            speechEpoch += 1
+            verification?.cancel()
+            verification = nil
+            if !confirmedHandoff { interruption = SpeechInterruption() }
+            if oldValue != nil, interrupt == nil, !confirmedHandoff {
+                suppressTailUntil = ProcessInfo.processInfo.systemUptime + 0.18
+            }
+        }
     }
     private var interruption = SpeechInterruption()
     private var monitor: Timer?
@@ -150,7 +165,6 @@ final class WhisperListener: Listener {
                 if !interrupted { return decoded }
                 if decoded != "[ses belirsiz]" && !SpeechInterruption.discard(decoded, playback: playback) {
                     if case .command(let command) = WakeWord.parse(decoded) { return command }
-                    return decoded
                 }
             }
             onRejected?()
@@ -160,6 +174,8 @@ final class WhisperListener: Listener {
 
     func stop() {
         generation += 1
+        confirmedHandoff = false
+        suppressTailUntil = 0
         interruption = SpeechInterruption()
         playback = ""
         interrupt = nil
@@ -240,6 +256,7 @@ final class WhisperListener: Listener {
         fresh.noiseFloor = activity.noiseFloor
         activity = fresh
         utterance = interruption.take()
+        confirmedHandoff = false
         collecting = !utterance.isEmpty
         if collecting { activity.resumeSpeech() }
         return await withCheckedContinuation { continuation in
@@ -309,25 +326,37 @@ final class WhisperListener: Listener {
         }
     }
 
+    private func verifyInterrupt(_ clip: [Float]) {
+        let epoch = speechEpoch
+        let answer = playback
+        verification = Task { [weak self, server] in
+            let wav = WAVEncoder.pcm16(samples: clip, sampleRate: 16_000)
+            let heard = try? await server.transcribe(wav, checkingWake: true)
+            guard let self, !Task.isCancelled, self.speechEpoch == epoch, let stop = self.interrupt else { return }
+            self.verification = nil
+            guard SpeechInterruption.confirmsWake(heard, playback: answer) else {
+                self.interruption = SpeechInterruption()
+                return
+            }
+            self.confirmedHandoff = true
+            self.interrupt = nil
+            stop()
+        }
+    }
+
     private func process(_ samples: [Float], level: Float) {
         if lastState != .receiving { reportState() }
         onLevel?(min(1, Double(level) * 45))
-        if interrupt != nil || interruption.pending {
-            let shouldStop: Bool
-            if !playback.isEmpty {
-                let (reference, position) = playbackSnapshot?() ?? (nil, 0)
-                shouldStop = interruption.pushSpeaking(samples, floor: activity.noiseFloor,
-                                                        reference: reference, position: position)
-            } else {
-                shouldStop = interruption.push(samples, rms: level, floor: activity.noiseFloor, echoControl: false)
-            }
-            if shouldStop {
-                let stop = interrupt
-                interrupt = nil
-                stop?()
+        if interrupt != nil || confirmedHandoff {
+            let (reference, position) = playbackSnapshot?() ?? (nil, 0)
+            _ = interruption.pushSpeaking(samples, floor: activity.noiseFloor,
+                                          reference: reference, position: position)
+            if interrupt != nil, verification == nil, let clip = interruption.verificationWindow {
+                verifyInterrupt(clip)
             }
             return
         }
+        guard ProcessInfo.processInfo.systemUptime >= suppressTailUntil else { return }
         guard continuation != nil else { return }
         // Analyze short windows even when the driver supplies a large buffer.
         // A transient in a single callback must not look like sustained speech.

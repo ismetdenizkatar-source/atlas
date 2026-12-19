@@ -160,7 +160,9 @@ extension VoiceLoopTests {
         await loop.runConversation(firstCommand: "Hava nasıl?")
         XCTAssertTrue(events.contains(.replied(answer)))
         XCTAssertEqual(speaker.spoken, ["İstanbul'da hava açık. Yağış beklenmiyor.", answer])
-        XCTAssertLessThanOrEqual(SpeechText.spokenReply(String(repeating: "kelime ", count: 100), request: "nasıl").count, 160)
+        let sentence = String(repeating: "kelime ", count: 100) + "bitti."
+        XCTAssertEqual(SpeechText.spokenReply(sentence + " Sonraki cümle.", request: "nasıl"), sentence)
+        XCTAssertEqual(SpeechText.spokenReply(sentence, request: "Uzunca bir cümle kur."), sentence)
     }
 
     func testCancelledResponseYieldsToNewCommand() async {

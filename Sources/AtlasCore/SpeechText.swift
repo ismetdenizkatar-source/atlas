@@ -28,25 +28,20 @@ public enum SpeechText {
     public static func spokenReply(_ reply: String, request: String) -> String {
         let text = forSpeech(reply)
         let query = WakeWord.fold(request)
-        if ["ayrıntılı", "detaylı", "uzun anlat", "tamamını oku", "sesli oku", "baştan sona", "tek tek anlat"].contains(where: { query.contains($0) }) { return text }
-        var result = ""
-        var sentence = ""
-        var count = 0
+        if ["ayrıntılı", "detaylı", "uzun anlat", "uzunca", "uzun bir cümle", "tamamını oku", "sesli oku", "baştan sona", "tek tek anlat"].contains(where: { query.contains($0) }) { return text }
+        // Read the first sentence in full, even if it is longer than the
+        // usual preview budget. Never cut the speaker off mid-sentence.
+        var first: String?
+        var words: [Substring] = []
         for word in text.split(separator: " ") {
-            let piece = sentence.isEmpty ? String(word) : sentence + " " + word
-            if result.count + piece.count + (result.isEmpty ? 0 : 1) > 160 {
-                if !result.isEmpty { return result }
-                guard !sentence.isEmpty else { return "Yanıtı ekrana yazdım." }
-                return sentence.count == 160 ? sentence : sentence + "…"
-            }
-            sentence = piece
-            if let last = word.last, ".!?…".contains(last) {
-                result += (result.isEmpty ? "" : " ") + sentence
-                sentence = ""
-                count += 1
-                if count == 2 { return result }
-            }
+            words.append(word)
+            guard let last = word.last, ".!?…".contains(last) else { continue }
+            let spoken = words.joined(separator: " ")
+            if let first { return spoken.count <= 160 ? spoken : first }
+            if spoken.count >= 160 { return spoken }
+            first = spoken
         }
+        if let first, text.count > 160 { return first }
         return text
     }
 
