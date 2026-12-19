@@ -11,7 +11,7 @@ import mlx_whisper
 
 MODEL = sys.argv[1]
 PORT = int(sys.argv[2])
-PROMPT = "Atlas."
+PROMPT = None
 LOCK = threading.Lock()
 
 

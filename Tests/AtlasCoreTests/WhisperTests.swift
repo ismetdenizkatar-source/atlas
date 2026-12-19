@@ -302,3 +302,23 @@ extension MicrophoneRecoveryTests {
         XCTAssertEqual(newTap.state(at: 13.7), .receiving)
     }
 }
+
+extension ListeningRegressionTests {
+    func testMusicBedAndSpeechOverIt() {
+        var activity = VoiceActivity()
+        for i in 0..<80 {
+            XCTAssertEqual(activity.feed(rms:i % 3 == 0 ? 0.015 : 0.011, duration:0.02,music:true),.none)
+        }
+        let onset = (0..<15).map { _ in activity.feed(rms:0.045,duration:0.02,music:true) }
+        XCTAssertEqual(onset.filter { $0 == .started }.count,1)
+        let tail = (0..<28).map { _ in activity.feed(rms:0.012,duration:0.02,music:true) }
+        XCTAssertEqual(tail.filter { $0 == .ended }.count,1)
+    }
+
+    func testPromptLeakCannotBecomeAChatTurn() {
+        XCTAssertNil(TranscriptFilter.clean("İngilizce karışık."))
+        XCTAssertNil(TranscriptFilter.clean("İngilizce karışık!"))
+        XCTAssertNotNil(TranscriptFilter.clean("Türkçe ve İngilizce karışık konuşabilir miyiz?"))
+        XCTAssertNotNil(TranscriptFilter.clean("Eline sağlık."))
+    }
+}

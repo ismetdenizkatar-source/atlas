@@ -75,3 +75,33 @@ extension M6Tests {
         }
     }
 }
+
+extension M6Tests {
+    func testNamedMusicUsesCatalog() {
+        XCTAssertEqual(M6.directSong("Santis'den Rastafari açar mısın?"),"Santis Rastafari")
+        XCTAssertEqual(M6.directSong("Adela Love Song açar mısın?"),"Adele Lovesong")
+        XCTAssertEqual(M6.directSong("Müzik uygulaması üzerinden Adele Love Song açar mısın?"),"Adele Lovesong")
+        XCTAssertEqual(M6.directSong("Atlas, Tuyo çal."),"Tuyo")
+        XCTAssertNil(M6.directSong("Brave üzerinden YouTube'da Hurt çal"))
+        XCTAssertNil(M6.directSong("Müzik uygulamasını açar mısın?"))
+        XCTAssertEqual(M6.musicSearch("A&B + Şarkı")?.absoluteString,"music://music.apple.com/search?term=A%26B%20%2B%20%C5%9Eark%C4%B1")
+    }
+
+    func testOnlySuccessWithNoMatchFallsBackToVideo() {
+        let result = Data(#"{"resultCount":1,"results":[{"trackId":12345,"trackName":"Lovesong","artistName":"Adele","trackViewUrl":"https://music.apple.com/tr/album/lovesong/12345"}]}"#.utf8)
+        XCTAssertEqual(M6.catalogResult(result,status:200,query:"Adele Love Song"), .track("Lovesong","Adele",URL(string:"music://music.apple.com/tr/song/12345?app=music&play=1")!))
+        XCTAssertEqual(M6.catalogResult(result,status:200,query:"Santis Rastafari"), .missing)
+        let empty = Data(#"{"resultCount":0,"results":[]}"#.utf8)
+        XCTAssertEqual(M6.catalogResult(empty,status:200,query:"Tuyo"), .missing)
+        XCTAssertEqual(M6.catalogResult(empty,status:429,query:"Tuyo"), .unknown)
+        XCTAssertEqual(M6.catalogResult(Data(),status:200,query:"Tuyo"), .unknown)
+    }
+
+    func testPreserveManualLevel() {
+        let volume = TemporaryMusicVolume(original:80)
+        XCTAssertEqual(volume?.lowered,16)
+        XCTAssertNil(volume?.restore(current:47))
+        XCTAssertEqual(volume?.restore(current:16),80)
+        XCTAssertNil(TemporaryMusicVolume(original:0))
+    }
+}

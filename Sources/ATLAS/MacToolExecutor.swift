@@ -4,6 +4,11 @@ import AtlasCore
 
 @MainActor
 final class MacToolExecutor: ToolExecutor, SessionContext {
+    var onPlayback: ((Bool) -> Void)?
+    private var applePlaying = false
+    private var videoPlaying = false
+    private var temporaryVolume: TemporaryMusicVolume?
+    private var volumeTimeout: Task<Void, Never>?
     var onTimerFinished: ((String) -> Void)?
     let memory = Preferences(.standard)
     private var snapshot: Target?
@@ -33,6 +38,10 @@ final class MacToolExecutor: ToolExecutor, SessionContext {
             if ToolArgs.string(input,"islem") == "sonraki", memory.learnMusic,
                let previous = memory.favorites.first { memory.record(previous,skip:true) }
             let result = await music(input)
+            if !result.isError {
+                if result.text.contains("Duraklatıldı.") || result.text.contains("bir şey çalmıyor") { musicStateChanged(false) }
+                else if result.text.contains("Çalıyor:") || result.text.contains("çalıyor:") || result.text.contains("Şu an çalan:") { musicStateChanged(true) }
+            }
             if result.text.hasPrefix("Çalıyor: ") { memory.record(String(result.text.dropFirst(9))) }
             return result
         case "uygulama_ac": return await openApp(input)
@@ -90,10 +99,46 @@ final class MacToolExecutor: ToolExecutor, SessionContext {
 
     // MARK: Music and volume
 
+    func musicStateChanged(_ playing: Bool) {
+        applePlaying = playing
+        onPlayback?(applePlaying || videoPlaying)
+    }
+
+    private func videoStateChanged(_ playing: Bool) {
+        videoPlaying = playing
+        onPlayback?(applePlaying || videoPlaying)
+    }
+
+    func duckMusic(_ lower: Bool) {
+        if !lower && temporaryVolume == nil { return }
+        let running = !NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.Music").isEmpty
+        if !lower {
+            volumeTimeout?.cancel()
+            volumeTimeout = nil
+            guard let saved = temporaryVolume else { return }
+            temporaryVolume = nil
+            guard running else { return }
+            // Preserve a manual volume change made while listening.
+            _ = appleScript("tell application \"Music\"\nif sound volume is \(saved.lowered) then set sound volume to \(saved.original)\nend tell",app:"Müzik")
+            return
+        }
+        guard running, applePlaying, temporaryVolume == nil else { return }
+        let read = "tell application \"Music\"\nif player state is playing then return sound volume as text\nreturn \"\"\nend tell"
+        guard case .success(let raw) = appleScript(read, app:"Müzik"),
+              let value = Int(raw), let saved = TemporaryMusicVolume(original:value) else { return }
+        let reduce = "tell application \"Music\"\nif sound volume is not \(value) then return \"\"\nset sound volume to \(saved.lowered)\nreturn \"OK\"\nend tell"
+        guard case .success("OK") = appleScript(reduce,app:"Müzik") else { return }
+        temporaryVolume = saved
+        volumeTimeout = Task { [weak self] in
+            do { try await Task.sleep(nanoseconds: 12_000_000_000) } catch { return }
+            self?.duckMusic(false)
+        }
+    }
+
     private func music(_ input: JSONValue) async -> ToolOutcome {
         guard let action = ToolArgs.string(input, "islem") else { return .error("Müzik için ne yapacağım söylenmedi.") }
         let running = Set(NSWorkspace.shared.runningApplications.compactMap(\.bundleIdentifier))
-        let usesSpotify = running.contains("com.spotify.client") && !running.contains("com.apple.Music") && input["playlist"] == nil
+        let usesSpotify = input["sorgu"] == nil && running.contains("com.spotify.client") && !running.contains("com.apple.Music") && input["playlist"] == nil
         let app = usesSpotify ? "Spotify" : "Music"
         let shown = usesSpotify ? "Spotify" : "Müzik"
         if !usesSpotify && !running.contains("com.apple.Music") && action != "cal" {
@@ -119,7 +164,7 @@ final class MacToolExecutor: ToolExecutor, SessionContext {
                 return playPlaylist(M6.playlist(playlist), nowPlaying: nowPlaying)
             }
             if let query = ToolArgs.string(input, "sorgu") {
-                return await playQuery(query, app: app, shown: shown, nowPlaying: nowPlaying)
+                return await playQuery(M6.cleanSong(query), nowPlaying: nowPlaying)
             }
             // Poll only while the player is still starting. Keep the main actor
             // available to microphone callbacks and cancellation between probes.
@@ -135,11 +180,7 @@ final class MacToolExecutor: ToolExecutor, SessionContext {
                 }
                 return .success("")
             }
-            var state = await startAndVerify("play")
-            if case .success("") = state, !usesSpotify, !Task.isCancelled, !cancelled {
-                state = await startAndVerify("try\nplay (some track of library playlist 1)\nend try")
-            }
-            switch state {
+            switch await startAndVerify("play") {
             case .success(let track) where !track.isEmpty: return .ok("Çalıyor: \(track)")
             case .success: return .error("\(shown) çalmaya başlamadı. Kütüphanende şarkı olmayabilir; \(shown) uygulamasında bir şarkı ya da liste seçip tekrar dene.")
             case .failure(let message): return .error(message)
@@ -351,56 +392,96 @@ extension MacToolExecutor {
     func endTurn() { snapshot = nil; previewImage = nil }
     func beginTurn() { snapshot = nil; previewImage = nil; cancelled = false }
 
-    private func playQuery(_ query: String, app: String, shown: String, nowPlaying: String) async -> ToolOutcome {
-        if app == "Spotify" {
-            guard let term = query.addingPercentEncoding(withAllowedCharacters:.alphanumerics),
-                  let url = URL(string:"spotify:search:" + term), NSWorkspace.shared.open(url) else { return .error("Spotify araması açılamadı.") }
-            return .ok("Spotify araması istendi. Oynatma doğrulanmadı.")
+    /// Restrict opening search and track links to the Music app. Never let
+    /// an HTTPS link launch the default browser for an Apple Music match.
+    private func openMusic(_ url: URL) async -> Bool {
+        guard url.scheme == "music", url.host == "music.apple.com",
+              let musicApp = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.apple.Music"),
+              !Task.isCancelled, !cancelled else { return false }
+        do {
+            _ = try await NSWorkspace.shared.open([url], withApplicationAt: musicApp,
+                                                   configuration: NSWorkspace.OpenConfiguration())
+            return true
+        } catch { return false }
+    }
+
+    /// Optional extra check of the current Music search. Use existing access
+    /// only. Neither the accessibility tree nor the titles leave the Mac.
+    private func visibleMusicMatch(_ query: String) -> Bool {
+        guard AXIsProcessTrusted(), let music = NSWorkspace.shared.frontmostApplication,
+              music.bundleIdentifier == "com.apple.Music" else { return false }
+        let app = AXUIElementCreateApplication(music.processIdentifier)
+        AXUIElementSetMessagingTimeout(app, 0.15)
+        var window: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(app, kAXFocusedWindowAttribute as CFString, &window) == .success,
+              let root = window, CFGetTypeID(root) == AXUIElementGetTypeID() else { return false }
+        let until = ProcessInfo.processInfo.systemUptime + 0.35
+        var queue = [root as! AXUIElement]
+        var index = 0
+        func attr(_ el: AXUIElement, _ key: String) -> CFTypeRef? {
+            var value: CFTypeRef?
+            return AXUIElementCopyAttributeValue(el, key as CFString, &value) == .success ? value : nil
         }
-        let search = """
-        tell application "Music"
-        set hits to search library playlist 1 for \(ToolArgs.appleScriptString(query))
-        if hits is {} then return ""
-        set candidate to item 1 of hits
-        return (persistent ID of candidate) & linefeed & (name of candidate) & " — " & (artist of candidate)
-        end tell
-        """
-        switch appleScript(search,app:shown) {
-        case .failure(let message): return .error(message)
-        case .success(let match):
-            let parts = match.components(separatedBy:"\n")
-            if parts.count == 2, M6.tracksMatch(query,parts[1]) {
-                let script = """
-                tell application "Music"
-                set wanted to \(ToolArgs.appleScriptString(parts[0]))
-                play (first track of library playlist 1 whose persistent ID is wanted)
-                delay 0.5
-                if persistent ID of current track is not wanted then return ""
-                \(nowPlaying)
-                end tell
-                """
-                guard case .success(let track) = appleScript(script,app:shown), !track.isEmpty else { return .error("Parçayı buldum ama oynatmayı doğrulayamadım.") }
-                return .ok("Çalıyor: " + track)
+        while index < queue.count && index < 500 && ProcessInfo.processInfo.systemUptime < until {
+            let item = queue[index]
+            index += 1
+            let role = attr(item, kAXRoleAttribute) as? String
+            if role == "AXTextField" || role == "AXSearchField" { continue }
+            if role == "AXRow" || role == "AXLink" || role == "AXStaticText" || role == "AXCell" {
+                let label = [kAXTitleAttribute,kAXDescriptionAttribute,kAXValueAttribute].compactMap {
+                    attr(item, $0) as? String
+                }.joined(separator:" ")
+                if M6.tracksMatch(query, label) { return true }
+            }
+            if let children = attr(item, kAXChildrenAttribute) as? [AXUIElement] {
+                queue.append(contentsOf: children.prefix(max(0, 500 - queue.count)))
             }
         }
-        guard approve("Katalogda ara",query + "\nArama Apple’a, eşleşme yoksa Brave ile YouTube’a iletilecek.") else { return denied() }
+        return false
+    }
+
+    private func playQuery(_ query: String, nowPlaying: String) async -> ToolOutcome {
+        guard let search = M6.musicSearch(query), await openMusic(search) else {
+            return .error("Müzik uygulamasında genel aramayı açamadım.")
+        }
+        let opened = ProcessInfo.processInfo.systemUptime
+        // Public catalog metadata supplements the native search. A network
+        // failure or an incomplete response is not a negative search result.
         var parts = URLComponents(string:"https://itunes.apple.com/search")!
-        parts.queryItems = ["term":query,"country":"TR","entity":"song","limit":"10"].map { URLQueryItem(name:$0.key,value:$0.value) }
-        if let url = parts.url, let (data,_) = try? await URLSession.shared.data(for:URLRequest(url:url,timeoutInterval:8)),
-           let hits = (try? JSONDecoder().decode(JSONValue.self,from:data))?["results"]?.arrayValue {
-            for hit in hits {
-                guard let title = hit["trackName"]?.stringValue, let artist = hit["artistName"]?.stringValue,
-                      M6.tracksMatch(query,title + " " + artist), let link = hit["trackViewUrl"]?.stringValue,
-                      let url = M6.webURL(link),url.host == "music.apple.com", !Task.isCancelled, !cancelled else { continue }
-                guard NSWorkspace.shared.open(url) else { break }
-                try? await Task.sleep(nanoseconds:1_000_000_000)
-                let state = appleScript("tell application \"Music\"\n\(nowPlaying)\nend tell",app:shown)
-                if case .success(let track) = state, M6.tracksMatch(title+" "+artist,track) { return .ok("Çalıyor: "+track) }
-                return .ok("Apple Music bağlantısı açıldı: "+title+" — "+artist+". Oynatma doğrulanmadı. YouTube’da deneyeyim mi?")
-            }
+        parts.queryItems = ["term":query,"country":"TR","media":"music","entity":"song","limit":"50"].map {
+            URLQueryItem(name:$0.key,value:$0.value)
         }
+        guard let url = parts.url,
+              let (data,response) = try? await URLSession.shared.data(for:URLRequest(url:url,timeoutInterval:8)),
+              let http = response as? HTTPURLResponse else {
+            return .error("Apple Music aramasını açtım ama katalog yanıt vermedi.")
+        }
+        let remaining = 1.0 - (ProcessInfo.processInfo.systemUptime - opened)
+        if remaining > 0 { try? await Task.sleep(nanoseconds: UInt64(remaining * 1_000_000_000)) }
         guard !Task.isCancelled, !cancelled else { return denied() }
-        return await browser(["islem":"oynat","deger":.string(query)])
+        switch M6.catalogResult(data, status:http.statusCode, query:query) {
+        case .unknown:
+            return .error("Apple Music araması açık. Katalog sonucunu doğrulayamadım.")
+        case .missing:
+            if visibleMusicMatch(query) {
+                return .ok("Apple Music aramasında eşleşme görünüyor. Oynatmayı doğrulayamadım.")
+            }
+            guard !Task.isCancelled, !cancelled else { return denied() }
+            let video = await browser(["islem":"oynat","deger":.string(query)], musicFallback:true)
+            let message = "Apple kataloğunda eşleşme bulamadım. " + video.text
+            return ToolOutcome(text:message, isError:video.isError)
+        case .track(let title, let artist, let native):
+            guard await openMusic(native) else { return .error("Parçayı buldum ama Müzik’te açamadım.") }
+            for _ in 0..<10 {
+                try? await Task.sleep(nanoseconds: 300_000_000)
+                guard !Task.isCancelled, !cancelled else { return denied() }
+                let state = appleScript("tell application \"Music\"\n\(nowPlaying)\nend tell",app:"Müzik")
+                if case .success(let track) = state, M6.tracksMatch(title+" "+artist,track) {
+                    return .ok("Çalıyor: "+track)
+                }
+            }
+            return .ok("Apple Music’te \(artist) – \(title) bulundu. Oynatmayı doğrulayamadım.")
+        }
     }
 
     private func approve(_ title:String,_ detail:String, preview:NSImage? = nil) -> Bool {
@@ -555,10 +636,11 @@ extension MacToolExecutor {
             """
             guard let result = runJS(probe) else { return jsFailure }
             if result == "ad" { return .ok("YouTube’da reklam var. Asıl videonun başladığını doğrulayamadım.") }
-            if pause, result == "paused" { return .ok("Video duraklatıldı.") }
+            if pause, result == "paused" { videoStateChanged(false); return .ok("Video duraklatıldı.") }
             if let time = Double(result) {
                 if let prior = previous, time > prior,
                    let last = brave(activeURLScript), M6.youtubePage(last) == .video(videoID) {
+                    videoStateChanged(true)
                     return .ok("YouTube videosu oynuyor.")
                 }
                 previous = time
@@ -567,7 +649,7 @@ extension MacToolExecutor {
         return .error(pause ? "Videonun durakladığını doğrulayamadım." : "Videonun başladığını doğrulayamadım. Brave otomatik oynatmayı engelliyor olabilir.")
     }
 
-    private func browser(_ input: JSONValue) async -> ToolOutcome {
+    private func browser(_ input: JSONValue, musicFallback: Bool = false) async -> ToolOutcome {
         let action = ToolArgs.string(input,"islem") ?? ""
         let value = ToolArgs.string(input,"deger")?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         let failure = browserFailure
@@ -578,7 +660,8 @@ extension MacToolExecutor {
             let raw = action == "ac" ? value : (action == "ara" ? "https://www.google.com/search?q=" : "https://www.youtube.com/results?search_query=") + term
             guard let url = M6.webURL(raw) else { return .error("Geçerli bir HTTPS adresi gerekli.") }
             let title = action == "oynat" ? "YouTube’da ara ve ilk videoyu oynat" : "Brave’de aç"
-            guard approve(title,url.absoluteString) else { return denied() }
+            let approvedMusic = musicFallback && action == "oynat" && M6.youtubePage(url.absoluteString) == .results(value)
+            guard approvedMusic || approve(title,url.absoluteString) else { return denied() }
             do {
                 _ = try await NSWorkspace.shared.open([url],withApplicationAt:app,configuration:NSWorkspace.OpenConfiguration())
             } catch { return .error("Brave’de sayfayı açamadım.") }
