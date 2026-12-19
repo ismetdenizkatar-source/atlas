@@ -15,7 +15,7 @@ Dosya ya da alan üzerinde çalışmaya başlayınca buraya bir satır ekle, bit
 
 | Alan | Kimde | Not |
 |---|---|---|
-| Müzik akışı (`MacToolExecutor` müzik kısmı, `SongCatalog`, `Conversation` kısa yolları), Whisper tekrar filtresi | Claude | M6.11: şarkı sormadan çalmaya çalışma, hata metnini doğal söyleme, katalog sayfasını doğrudan açma, tekrar eden kelimeler |
+| Medya sırasında dinleme ve durdurma (`VoiceController`, `WhisperListener`, `MacToolExecutor` ses kısma/video duraklatma, `Conversation` medya kısayolları) | Claude | M6.12 |
 
 ## Değişmez kurallar
 - Yan etkisi olan her işlem (tıklama, yazma, uygulama kapatma, sayfa açma/okuma, hafızaya yazma) kullanıcı onayıyla yapılır; onay pencerelerinde varsayılan düğme "Vazgeç"tir.
