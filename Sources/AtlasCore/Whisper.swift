@@ -29,7 +29,9 @@ public enum TranscriptFilter {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard trimmed.unicodeScalars.contains(where: { CharacterSet.letters.contains($0) }) else { return nil }
         let folded = trimmed.lowercased(with: Locale(identifier: "tr_TR"))
-        let shortPhrase = WakeWord.fold(trimmed).replacingOccurrences(of: "ıngilizce", with: "ingilizce")
+        var candidate = trimmed
+        if case .command(let rest) = WakeWord.parse(trimmed) { candidate = rest }
+        let shortPhrase = WakeWord.fold(candidate).replacingOccurrences(of: "ıngilizce", with: "ingilizce")
         if ["ingilizce karışık", "türkçe ve ingilizce karışık"].contains(shortPhrase) { return nil }
         if hallucinations.contains(where: { folded.contains($0) }) { return nil }
         // Repetition is a decoder failure, not a command. Never salvage a command

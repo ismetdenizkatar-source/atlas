@@ -318,6 +318,7 @@ extension ListeningRegressionTests {
     func testPromptLeakCannotBecomeAChatTurn() {
         XCTAssertNil(TranscriptFilter.clean("İngilizce karışık."))
         XCTAssertNil(TranscriptFilter.clean("İngilizce karışık!"))
+        XCTAssertNil(TranscriptFilter.clean("Atlas, İngilizce karışık."))
         XCTAssertNotNil(TranscriptFilter.clean("Türkçe ve İngilizce karışık konuşabilir miyiz?"))
         XCTAssertNotNil(TranscriptFilter.clean("Eline sağlık."))
     }

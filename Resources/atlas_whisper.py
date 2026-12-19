@@ -11,7 +11,6 @@ import mlx_whisper
 
 MODEL = sys.argv[1]
 PORT = int(sys.argv[2])
-PROMPT = None
 LOCK = threading.Lock()
 
 
@@ -32,7 +31,6 @@ def transcribe(audio: np.ndarray) -> dict:
             audio,
             path_or_hf_repo=MODEL,
             language="tr",
-            initial_prompt=PROMPT,
             condition_on_previous_text=False,
             temperature=0.0,
             no_speech_threshold=0.6,
@@ -44,20 +42,11 @@ def transcribe(audio: np.ndarray) -> dict:
     # Compare a second language hypothesis only when the first pass is uncertain.
     def score(rows):
         return sum(row.get("avg_logprob", -2) for row in rows) / max(1, len(rows)) if rows else -2
-    # A short phrase from the former prompt repeatedly surfaced in unrelated
-    # audio. Check the same recording without a prompt; never guess a replacement.
-    def words(rows):
-        return " ".join(s.get("text", "").strip() for s in rows).strip(" .,!?:…").lower().replace("\u0307", "")
-    if words(segments) in {"ingilizce karışık", "türkçe ve ingilizce karışık"}:
-        with LOCK:
-            retry = mlx_whisper.transcribe(audio, path_or_hf_repo=MODEL, language="tr",
-                                            condition_on_previous_text=False, temperature=0.0)
-        check = [s for s in retry.get("segments", []) if s.get("no_speech_prob", 1) < 0.6]
-        if not check or score(check) < -0.85 or any(s.get("compression_ratio", 0) > 2.4 for s in check):
-            return {"text": "[ses belirsiz]", "avg_logprob": -2}
-        if words(check) != words(segments) and score(check) < score(segments):
-            return {"text": "[ses belirsiz]", "avg_logprob": -2}
-        return {"text": " ".join(s.get("text", "").strip() for s in check), "avg_logprob": float(score(check))}
+    # Drop the former prompt fragment before any retry or chat handoff.
+    # Do not substitute another guess for a known spurious transcript.
+    words = " ".join(s.get("text", "").strip() for s in segments).strip(" .,!?:…").lower().replace("\u0307", "")
+    if words in {"ingilizce karışık", "türkçe ve ingilizce karışık"}:
+        return {"text": "", "avg_logprob": -2}
     # Keep a standalone wake word local instead of replacing it with an
     # unrelated English hypothesis. Never grant a command this exception.
     wake_only = " ".join(s.get("text", "").strip() for s in segments).strip(" .,!?:…").casefold() == "atlas"
