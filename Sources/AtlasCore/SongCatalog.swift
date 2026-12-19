@@ -51,7 +51,7 @@ extension M6 {
             for term in terms {
                 group.addTask {
                     guard !Task.isCancelled, let (bytes, code) = await fetch(term) else { return nil }
-                    return SongPage(bytes, code)
+                    return SongPage(bytes, code,limit:200)
                 }
             }
             for await extra in group {
@@ -62,6 +62,19 @@ extension M6 {
         }
         guard !Task.isCancelled else { return .unknown }
         return matcher.rank(page).result
+    }
+
+    public static func catalogURL(term: String, expanded: Bool) -> URL? {
+        guard musicSearch(term) != nil else { return nil }
+        var parts = URLComponents(string:"https://itunes.apple.com/search")!
+        parts.queryItems = [
+            URLQueryItem(name:"term",value:term), URLQueryItem(name:"country",value:"TR"),
+            URLQueryItem(name:"media",value:"music"),
+            URLQueryItem(name:"entity",value:expanded ? "musicTrack" : "song"),
+            URLQueryItem(name:"limit",value:expanded ? "200" : "50")
+        ]
+        parts.percentEncodedQuery = parts.percentEncodedQuery?.replacingOccurrences(of:"+",with:"%2B")
+        return parts.url
     }
 
     // Compare the actual playing track, never a fuzzy match or substring.
@@ -82,12 +95,13 @@ private struct SongPage: Sendable {
     var incomplete = false
     let capped: Bool
 
-    init?(_ data: Data, _ status: Int) {
+    init?(_ data: Data, _ status: Int, limit: Int = 50) {
         guard status == 200, let root = try? JSONDecoder().decode(JSONValue.self, from: data),
-              let hits = root["results"]?.arrayValue, hits.count <= 50,
+              let hits = root["results"]?.arrayValue, hits.count <= limit,
               root["resultCount"]?.doubleValue == Double(hits.count) else { return nil }
-        capped = hits.count == 50
+        capped = hits.count == limit
         for hit in hits {
+            if let kind = hit["kind"]?.stringValue, kind != "song" { continue }
             guard let title = hit["trackName"]?.stringValue, let artist = hit["artistName"]?.stringValue,
                   !title.isEmpty, !artist.isEmpty, (title + artist).count <= 300,
                   (title + artist).rangeOfCharacter(from:.controlCharacters) == nil else {
@@ -105,7 +119,7 @@ private struct SongPage: Sendable {
     }
 }
 
-private struct SongMatcher {
+struct SongMatcher {
     let words: [String]
     let whole: String
     let splits: [(String,String)]
@@ -149,12 +163,12 @@ private struct SongMatcher {
 
     // Bounded spelling distance including adjacent swapped letters. Never
     // autocorrect a very short name or accept a different number in a title.
-    private static func close(_ a: String, _ b: String) -> Bool {
+    static func close(_ a: String, _ b: String, correction: Bool = false) -> Bool {
         let size = min(a.count,b.count)
         guard size >= 4, max(a.count,b.count) <= 64, abs(a.count-b.count) <= 3,
               a.filter(\.isNumber) == b.filter(\.isNumber) else { return false }
         let x = Array(sounds(a)), y = Array(sounds(b))
-        let limit = size >= 8 ? 2 : 1
+        let limit = correction && size >= 7 ? 3 : (size >= 8 ? 2 : 1)
         guard abs(x.count-y.count) <= limit else { return false }
         var prev = Array(0...y.count), older = prev
         for i in x.indices {
@@ -205,19 +219,21 @@ private struct SongMatcher {
     func rank(_ page: SongPage) -> (result: M6.CatalogResult, exact: Bool) {
         var best = Confidence.none
         var matches: [String:SongPage.Row] = [:]
+        var order: [String] = []
         for row in page.rows {
             let level = confidence(row.song)
             guard level != .none, level.rawValue >= best.rawValue else { continue }
-            if level.rawValue > best.rawValue { matches.removeAll(); best = level }
+            if level.rawValue > best.rawValue { matches.removeAll(); order.removeAll(); best = level }
             let key = Self.key(row.song.artist) + "|" + Self.key(row.song.title)
+            if matches[key] == nil { order.append(key) }
             if matches[key]?.native == nil { matches[key] = row }
         }
         let exact = best == .exact || best == .title || best == .artistOnly
         guard !matches.isEmpty else { return (page.incomplete || page.capped ? .unknown : .missing, false) }
         guard matches.values.allSatisfy({ $0.native != nil }) else { return (.unknown, true) }
         if matches.count > 1 || best.rawValue < Confidence.corrected.rawValue || (page.incomplete && !exact) {
-            let songs = matches.values.map(\.song).sorted { $0.query < $1.query }
-            return (.choices(Array(songs.prefix(3))),exact)
+            let songs = order.compactMap { matches[$0]?.song }
+            return (.choices(songs),exact)
         }
         guard let row = matches.values.first, let url = row.native else { return (.unknown,true) }
         return (.track(row.song.title,row.song.artist,url),exact)

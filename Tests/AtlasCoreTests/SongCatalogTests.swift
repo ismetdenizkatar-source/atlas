@@ -55,10 +55,10 @@ final class SongCatalogTests: XCTestCase {
         let records = [("Luna","Rain"),("Lina","Rain"),("Luna","Rain")]
         for request in ["Rain","Lena Rain"] {
             guard case .choices(let options) = match(request,records) else { return XCTFail(request) }
-            XCTAssertEqual(options.map(\.artist),["Lina","Luna"])
+            XCTAssertEqual(options.map(\.artist),["Luna","Lina"])
             XCTAssertEqual(SongOption.selected("Luna",from:options),"Luna Rain")
-            XCTAssertEqual(SongOption.selected("Atlas, ikincisi",from:options),"Luna Rain")
-            XCTAssertEqual(SongOption.selected("İkinciyi çal.",from:options),"Luna Rain")
+            XCTAssertEqual(SongOption.selected("Atlas, ikincisi",from:options),"Lina Rain")
+            XCTAssertEqual(SongOption.selected("İkinciyi çal.",from:options),"Lina Rain")
             XCTAssertEqual(SongOption.selected("Luna’yı aç.",from:options),"Luna Rain")
             XCTAssertNil(SongOption.selected("Rain",from:options))
             XCTAssertNil(SongOption.selected("Evet",from:options))
@@ -115,5 +115,34 @@ final class SongCatalogTests: XCTestCase {
         XCTAssertEqual(partial,.unknown)
         let miss = await M6.resolveSong("Delta Other") { _ in (page([]),200) }
         XCTAssertEqual(miss,.missing)
+    }
+}
+
+extension SongCatalogTests {
+    func testCatalogOrderAndAllSameTitleArtistsArePreserved() {
+        let names = ["Zeta","Other","Delta","Alpha","Luna"]
+        guard case .choices(let songs) = match("Signal", names.map { ($0,"Signal") }) else { return XCTFail() }
+        XCTAssertEqual(songs.map(\.artist),names)
+        XCTAssertEqual(SongOption.selected("Luna",from:songs),"Luna Signal")
+        XCTAssertTrue(SongOption.question(songs).contains("hangi sanatçıyı"))
+        XCTAssertEqual(SongOption.followUp("Yeni Grup",options:songs),"Yeni Grup Signal")
+        for unrelated in ["Nasılsın?", "Mikrofonu kapat", "Hava nasıl", "İptal", "Sesi aç", "Brave aç", "Hayır", "Signal", "Şarkıyı durdur"] {
+            XCTAssertNil(SongOption.followUp(unrelated,options:songs),unrelated)
+        }
+    }
+
+    func testExpandedMetadataSearchFindsLowerRankedSongs() async throws {
+        let url = try XCTUnwrap(M6.catalogURL(term:"A+B & C",expanded:true))
+        let items = URLComponents(url:url,resolvingAgainstBaseURL:false)?.queryItems
+        XCTAssertEqual(items?.first { $0.name == "limit" }?.value,"200")
+        XCTAssertEqual(items?.first { $0.name == "entity" }?.value,"musicTrack")
+        XCTAssertTrue(url.absoluteString.contains("%2B"))
+        let result = await M6.resolveSong("Nova Signal") { term in
+            if term != "Signal" { return (page([]),200) }
+            var songs = (1...85).map { ("Band \($0)","Signal") }
+            songs.append(("Nova","Signal"))
+            return (page(songs),200)
+        }
+        assertTrack(result,"Nova","Signal")
     }
 }

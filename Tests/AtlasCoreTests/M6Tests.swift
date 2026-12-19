@@ -126,7 +126,8 @@ extension M6Tests {
 }
 
 @MainActor
-private final class MusicSession: ToolExecutor, SessionContext {
+private final class MusicSession: ToolExecutor, SessionContext, MusicAccessStatus {
+    var accessibilityTrusted = false
     var options: [SongOption] = []
     var calls: [(String, JSONValue)] = []
     var context: String { "" }
@@ -178,5 +179,40 @@ extension M6LoopTests {
         _ = try await c.send("İkincisi.")
         XCTAssertEqual(session.calls.count,3)
         XCTAssertEqual(fake.requests.count,1)
+    }
+}
+
+extension M6LoopTests {
+    func testTypedCorrectionPlayThenArtistOutsideOptions() async throws {
+        let fake = FakeTransport([(200,endResponse("Bir şey mi açmamı istiyorsun?"))])
+        let session = MusicSession()
+        let c = Conversation(client:ClaudeClient(apiKey:"k",transport:fake),userName:nil,tools:session)
+        _ = try await c.send("santiz rasatafi")
+        let prompt = try await c.send("rastafari")
+        XCTAssertTrue(prompt.lowercased().contains("santiz"))
+        XCTAssertTrue(prompt.lowercased().contains("rastafari"))
+        XCTAssertTrue(session.calls.isEmpty)
+        session.options = ["Alien8ed","Alpha & Omega","Andrew Tosh"].map { SongOption(title:"Rastafari",artist:$0) }
+        _ = try await c.send("bana açar mısın şarkıyı")
+        _ = try await c.send("santiz")
+        XCTAssertEqual(session.calls.map { $0.1["sorgu"]?.stringValue?.lowercased() }, ["santiz rastafari","santiz rastafari"])
+        XCTAssertEqual(session.calls.map(\.0),["muzik","muzik"])
+        let denied = try await c.send("açık izinin")
+        XCTAssertTrue(denied.contains("bu kopya"))
+        session.accessibilityTrusted = true
+        let allowed = try await c.send("Erişilebilirlik iznin açık mı?")
+        XCTAssertTrue(allowed.contains("izin veriyor"))
+        XCTAssertEqual(fake.requests.count,1)
+    }
+
+    func testUnlistedArtistWithNoPriorArtistAndNoModel() async throws {
+        let fake = FakeTransport()
+        let session = MusicSession()
+        let c = Conversation(client:ClaudeClient(apiKey:"k",transport:fake),userName:nil,tools:session)
+        session.options = ["A","B","C"].map { SongOption(title:"Hurt",artist:$0) }
+        _ = try await c.send("Hurt çal",spoken:true)
+        _ = try await c.send("Johnny Cash",spoken:true)
+        XCTAssertEqual(session.calls.last?.1["sorgu"]?.stringValue,"Johnny Cash Hurt")
+        XCTAssertTrue(fake.requests.isEmpty)
     }
 }
