@@ -10,7 +10,7 @@ final class VoiceOrb: NSView {
     private var state = "Hazır"
     private var speaking: Bool { state.hasPrefix("Konuş") }
     private var thinking: Bool { state.hasPrefix("Düşün") || state.hasPrefix("Anlı") }
-    private var listening: Bool { state.hasPrefix("Dinli") }
+    private var listening: Bool { state.hasPrefix("Dinli") || state.hasPrefix("Dinleme") }
 
     func update(_ status: String) {
         state = status

@@ -47,12 +47,18 @@ final class WhisperServer {
         return false
     }
 
-    func transcribe(_ wav: Data) async -> String? {
-        guard let result = try? await session.data(for: WhisperRequest.transcribe(wav: wav, port: WhisperRequest.port)),
-              (result.1 as? HTTPURLResponse)?.statusCode == 200 else { return nil }
-        guard let raw = WhisperRequest.parse(result.0), let text = TranscriptFilter.clean(raw) else { return nil }
+    func transcribe(_ wav: Data) async throws -> String? {
+        let result = try await session.data(for: WhisperRequest.transcribe(wav: wav, port: WhisperRequest.port))
+        guard (result.1 as? HTTPURLResponse)?.statusCode == 200, let raw = WhisperRequest.parse(result.0) else {
+            throw URLError(.cannotParseResponse)
+        }
+        guard let text = TranscriptFilter.clean(raw) else { return nil }
         let score = (try? JSONDecoder().decode(JSONValue.self,from:result.0))?["avg_logprob"]?.doubleValue
-        if let score, score < -1.0 { return "[ses belirsiz]" }
+        if let score, score < -1.0 {
+            // An uncertain wake-only transcript may prompt locally, never run a command.
+            if score >= -1.3, WakeWord.parse(text) == .wakeOnly { return "Atlas" }
+            return "[ses belirsiz]"
+        }
         return text
     }
 
@@ -72,6 +78,10 @@ final class WhisperServer {
 @MainActor
 final class WhisperListener: Listener {
     static let sampleRate = 16_000.0
+    var onMicrophone: ((MicrophoneHealth.State) -> Void)?
+    var onDecodeFailure: (() -> Void)?
+    var onInputFailure: (() -> Void)?
+    var onSpeech: (() -> Void)?
     var onRejected: (() -> Void)?
     var onTranscribing: (() -> Void)?
 
@@ -81,10 +91,15 @@ final class WhisperListener: Listener {
         didSet { interruption.resetMonitor() }
     }
     private var interruption = SpeechInterruption()
-    private var echoControl = false
+    private var monitor: Timer?
+    private var health = MicrophoneHealth(now: ProcessInfo.processInfo.systemUptime)
+    private var lastState: MicrophoneHealth.State = .waiting
+    private var restarted = false
+    private var tapEpoch = 0
+    var microphoneState: MicrophoneHealth.State { health.state(at: ProcessInfo.processInfo.systemUptime) }
     private var generation = 0
     private let server: WhisperServer
-    private let engine = AVAudioEngine()
+    private var engine = AVAudioEngine()
     private let target = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: sampleRate, channels: 1, interleaved: false)!
     private var tapInstalled = false
     private var activity = VoiceActivity()
@@ -108,7 +123,14 @@ final class WhisperListener: Listener {
             guard remaining > 0, let audio = await capture(timeout: remaining) else { return nil }
             onTranscribing?()
             let wav = WAVEncoder.pcm16(samples: audio, sampleRate: Int(Self.sampleRate))
-            let decoded = await server.transcribe(wav)
+            let decoded: String?
+            do {
+                decoded = try await server.transcribe(wav)
+            } catch {
+                guard current == generation else { return nil }
+                onDecodeFailure?()
+                continue
+            }
             guard current == generation else { return nil }
             if let decoded {
                 if !interrupted || (decoded != "[ses belirsiz]" && !SpeechInterruption.discard(decoded, playback: playback)) {
@@ -127,16 +149,55 @@ final class WhisperListener: Listener {
         interrupt = nil
         preRoll.removeAll()
         finish(nil)
+        resetInput()
+        restarted = false
+    }
+
+    private func resetInput() {
+        monitor?.invalidate()
+        monitor = nil
+        tapEpoch += 1
         if engine.isRunning { engine.stop() }
         if tapInstalled {
             engine.inputNode.removeTap(onBus: 0)
             tapInstalled = false
         }
+        engine = AVAudioEngine()
+        activity = VoiceActivity()
+        preRoll.removeAll()
+        utterance.removeAll()
+        collecting = false
+        health = MicrophoneHealth(now: ProcessInfo.processInfo.systemUptime)
+        lastState = .waiting
+        onLevel?(0)
+    }
+
+    private func reportState() {
+        let state = microphoneState
+        guard state != lastState else { return }
+        lastState = state
+        if state == .receiving { restarted = false }
+        onMicrophone?(state)
+    }
+
+    private func checkInput() {
+        reportState()
+        // Digital silence can mean mute. Keep the tap alive once it has been
+        // retried. Missing callbacks instead require a new engine and format.
+        guard lastState == .stalled || (lastState == .silent && !restarted) else { return }
+        if restarted {
+            monitor?.invalidate()
+            onInputFailure?()
+            return
+        }
+        restarted = true
+        resetInput()
+        do { try startEngine() } catch { onInputFailure?() }
     }
 
     private func capture(timeout: TimeInterval) async -> [Float]? {
         finish(nil)
-        do { try startEngine() } catch { return nil }
+        do { try startEngine() } catch { resetInput(); onInputFailure?(); return nil }
         var fresh = VoiceActivity()
         fresh.noiseFloor = activity.noiseFloor
         activity = fresh
@@ -157,13 +218,11 @@ final class WhisperListener: Listener {
     private func startEngine() throws {
         if !tapInstalled {
             let input = engine.inputNode
-            // Use the Mac's echo suppression where the input route supports it.
-            if !input.isVoiceProcessingEnabled { try? input.setVoiceProcessingEnabled(true) }
-            echoControl = input.isVoiceProcessingEnabled
-            if #available(macOS 14.0, *), echoControl {
-                input.voiceProcessingOtherAudioDuckingConfiguration = .init(enableAdvancedDucking: false, duckingLevel: .min)
-            }
+            // Use the native input route. Keep system voice processing off:
+            // the wake word must reach the detector even at low input levels.
+            let epoch = tapEpoch
             let format = input.outputFormat(forBus: 0)
+            guard format.channelCount > 0, format.sampleRate > 0 else { throw URLError(.cannotDecodeContentData) }
             guard let converter = AVAudioConverter(from: format, to: target) else { throw URLError(.cannotDecodeContentData) }
             let target = self.target
             input.installTap(onBus: 0, bufferSize: 2048, format: format) { [weak self] buffer, _ in
@@ -183,22 +242,38 @@ final class WhisperListener: Listener {
                 }
                 guard error == nil, let channel = output.floatChannelData?[0] else { return }
                 let samples = Array(UnsafeBufferPointer(start: channel, count: Int(output.frameLength)))
-                Task { @MainActor in self?.process(samples) }
+                Task { @MainActor in
+                    guard let self, self.tapEpoch == epoch else { return }
+                    self.process(samples)
+                }
             }
             tapInstalled = true
         }
         if !engine.isRunning {
             engine.prepare()
             try engine.start()
+            health = MicrophoneHealth(now: ProcessInfo.processInfo.systemUptime)
+            lastState = .waiting
+            monitor?.invalidate()
+            let epoch = tapEpoch
+            monitor = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in
+                Task { @MainActor in
+                    guard let self, self.tapEpoch == epoch else { return }
+                    self.checkInput()
+                }
+            }
         }
     }
 
     private func process(_ samples: [Float]) {
         guard !samples.isEmpty else { return }
         let level = (samples.reduce(Float.zero) { $0 + $1 * $1 } / Float(samples.count)).squareRoot()
-        onLevel?(Double(level)*10)
+        guard level.isFinite else { return }
+        health.observe(rms: level, now: ProcessInfo.processInfo.systemUptime)
+        if lastState != .receiving { reportState() }
+        onLevel?(min(1, Double(level) * 45))
         if interrupt != nil || interruption.pending {
-            if interruption.push(samples, rms: level, floor: activity.noiseFloor, echoControl: echoControl) {
+            if interruption.push(samples, rms: level, floor: activity.noiseFloor, echoControl: false) {
                 let stop = interrupt
                 interrupt = nil
                 stop?()
@@ -206,22 +281,32 @@ final class WhisperListener: Listener {
             return
         }
         guard continuation != nil else { return }
-        preRoll.append(contentsOf: samples)
-        if preRoll.count > 4_800 { preRoll.removeFirst(preRoll.count - 4_800) } // 0.3 s before speech starts
+        // Analyze short windows even when the driver supplies a large buffer.
+        // A transient in a single callback must not look like sustained speech.
+        let step = 320
+        for offset in stride(from: 0, to: samples.count, by: step) {
+            guard continuation != nil else { break }
+            let frame = samples[offset..<min(offset + step, samples.count)]
+            let rms = (frame.reduce(Float.zero) { $0 + $1 * $1 } / Float(frame.count)).squareRoot()
+            consume(frame, rms: rms)
+        }
+    }
 
-
-        let rms = level
-        switch activity.feed(rms: rms, duration: Double(samples.count) / Self.sampleRate) {
+    private func consume(_ frame: ArraySlice<Float>, rms: Float) {
+        preRoll.append(contentsOf: frame)
+        if preRoll.count > 4800 { preRoll.removeFirst(preRoll.count - 4800) }
+        switch activity.feed(rms: rms, duration: Double(frame.count) / Self.sampleRate) {
         case .started:
+            onSpeech?()
             collecting = true
             utterance = preRoll
         case .ended:
             if collecting {
-                utterance.append(contentsOf: samples)
+                utterance.append(contentsOf: frame)
                 finish(utterance)
             }
         case .none:
-            if collecting { utterance.append(contentsOf: samples) }
+            if collecting { utterance.append(contentsOf: frame) }
         }
     }
 
