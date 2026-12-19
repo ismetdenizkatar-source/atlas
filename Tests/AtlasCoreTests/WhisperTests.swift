@@ -274,3 +274,16 @@ final class PlaybackInterruptionTests: XCTestCase {
         XCTAssertTrue(gate.pushSpeaking([Float](repeating: 0.03, count: 1600), floor: 0.001, reference: nil, position: 0))
     }
 }
+
+extension MicrophoneRecoveryTests {
+    func testLostInputRetriesAndMuteKeepsTapAlive() {
+        var retry = InputRecovery()
+        XCTAssertFalse(retry.shouldReconnect(.silent))
+        XCTAssertFalse(retry.shouldReconnect(.receiving))
+        XCTAssertFalse(retry.shouldReconnect(.waiting))
+        XCTAssertTrue(retry.shouldReconnect(.stalled))
+        XCTAssertEqual((0..<7).map { _ in retry.nextDelay() }, [0.4, 1, 2, 4, 8, 8, 8])
+        retry.connected()
+        XCTAssertEqual(retry.nextDelay(), 0.4)
+    }
+}

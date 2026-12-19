@@ -484,42 +484,127 @@ extension MacToolExecutor {
         brave("return execute active tab of front window javascript " + ToolArgs.appleScriptString(code))
     }
 
+    private let activeURLScript = "return URL of active tab of front window"
+    private var browserFailure: ToolOutcome {
+        .error("Brave’in etkin sekmesini doğrulayamadım. Mac’te ATLAS’ın Brave otomasyon iznini kontrol et.")
+    }
+
+    /// Called only after the user approved the active page or a new search.
+    private func youtubePlayback(_ active: String, pause: Bool = false) async -> ToolOutcome {
+        let changed = ToolOutcome.error("Etkin YouTube sayfası değişti. İşlemi durdurdum.")
+        let jsFailure = ToolOutcome.error("YouTube açık ama oynatıcıya erişemedim. Brave’de Apple Events üzerinden JavaScript izni gerekebilir.")
+        guard let page = M6.youtubePage(active) else {
+            return .error("Etkin Brave sekmesinde bir YouTube videosu veya arama sonucu bulamadım.")
+        }
+        guard !Task.isCancelled, !cancelled else { return denied() }
+        guard brave(activeURLScript) == active else { return changed }
+        guard runJS("'atlas-ready'") == "atlas-ready" else { return jsFailure }
+        var videoID: String
+        switch page {
+        case .results:
+            guard !pause else { return .error("Arama sonuçlarında duraklatılacak bir video yok.") }
+            let firstVideo = """
+            (() => {
+              for (const link of document.querySelectorAll('ytd-video-renderer a#video-title, ytd-video-renderer a#thumbnail, ytm-video-with-context-renderer a[href*="watch?"]')) {
+                if (!link.href || link.closest('ytd-ad-slot-renderer')) continue;
+                const u = new URL(link.href);
+                const id = u.searchParams.get('v') || '';
+                if (u.origin === location.origin && u.pathname === '/watch' && /^[A-Za-z0-9_-]{11}$/.test(id)) return id;
+              }
+              return '';
+            })()
+            """
+            var selected: String?
+            for _ in 0..<16 {
+                guard !Task.isCancelled, !cancelled else { return denied() }
+                guard brave(activeURLScript) == active else { return changed }
+                guard let id = runJS(firstVideo) else { return jsFailure }
+                if M6.validVideoID(id) { selected = id; break }
+                try? await Task.sleep(nanoseconds: 250_000_000)
+            }
+            guard let id = selected else { return .error("YouTube araması açık. Oynatılabilir bir sonuç bulamadım.") }
+            videoID = id
+            guard brave(activeURLScript) == active else { return changed }
+            guard brave("set URL of active tab of front window to \"https://www.youtube.com/watch?v=" + id + "\"\nreturn \"OK\"") == "OK" else { return browserFailure }
+        case .video(let id):
+            videoID = id
+        }
+        var previous: Double?
+        var entered = false
+        for _ in 0..<24 {
+            guard !Task.isCancelled, !cancelled else { return denied() }
+            try? await Task.sleep(nanoseconds: 250_000_000)
+            guard !Task.isCancelled, !cancelled else { return denied() }
+            guard let current = brave(activeURLScript) else { return browserFailure }
+            guard M6.youtubePage(current) == .video(videoID) else {
+                if !entered && current == active { continue }
+                return changed
+            }
+            entered = true
+            let probe = """
+            (() => {
+              if (location.pathname !== '/watch' || new URL(location.href).searchParams.get('v') !== '\(videoID)') return '';
+              const player = document.querySelector('#movie_player');
+              if (player?.classList.contains('ad-showing')) return 'ad';
+              const v = document.querySelector('video.html5-main-video, video');
+              if (!v) return '';
+              if (\(pause ? "true" : "false")) { v.pause(); return v.paused ? 'paused' : ''; }
+              if (v.paused) { v.play().catch(() => {}); return ''; }
+              return !v.ended && v.readyState >= 2 ? String(v.currentTime) : '';
+            })()
+            """
+            guard let result = runJS(probe) else { return jsFailure }
+            if result == "ad" { return .ok("YouTube’da reklam var. Asıl videonun başladığını doğrulayamadım.") }
+            if pause, result == "paused" { return .ok("Video duraklatıldı.") }
+            if let time = Double(result) {
+                if let prior = previous, time > prior,
+                   let last = brave(activeURLScript), M6.youtubePage(last) == .video(videoID) {
+                    return .ok("YouTube videosu oynuyor.")
+                }
+                previous = time
+            }
+        }
+        return .error(pause ? "Videonun durakladığını doğrulayamadım." : "Videonun başladığını doğrulayamadım. Brave otomatik oynatmayı engelliyor olabilir.")
+    }
+
     private func browser(_ input: JSONValue) async -> ToolOutcome {
         let action = ToolArgs.string(input,"islem") ?? ""
-        let value = ToolArgs.string(input,"deger") ?? ""
-        let failure = ToolOutcome.error("Brave işlemi doğrulanamadı. Otomasyon iznini kontrol et. Sayfa okuma ve video denetimi için Brave’in Apple Events üzerinden JavaScript izni gerekir.")
+        let value = ToolArgs.string(input,"deger")?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let failure = browserFailure
         guard let app = NSWorkspace.shared.urlForApplication(withBundleIdentifier:"com.brave.Browser") else { return .error("Brave bulunamadı.") }
-        let getURL = "return URL of active tab of front window"
-        if ["ac","ara","youtube","oynat"].contains(action) {
+        let getURL = activeURLScript
+        if ["ac","ara","youtube","oynat"].contains(action) && !(action == "oynat" && value.isEmpty) {
             guard !value.isEmpty, let term = value.addingPercentEncoding(withAllowedCharacters:.alphanumerics) else { return .error("Adres veya terim eksik.") }
             let raw = action == "ac" ? value : (action == "ara" ? "https://www.google.com/search?q=" : "https://www.youtube.com/results?search_query=") + term
             guard let url = M6.webURL(raw) else { return .error("Geçerli bir HTTPS adresi gerekli.") }
-            guard approve("Brave’de aç",url.absoluteString) else { return denied() }
+            let title = action == "oynat" ? "YouTube’da ara ve ilk videoyu oynat" : "Brave’de aç"
+            guard approve(title,url.absoluteString) else { return denied() }
             do {
                 _ = try await NSWorkspace.shared.open([url],withApplicationAt:app,configuration:NSWorkspace.OpenConfiguration())
-            } catch { return failure }
+            } catch { return .error("Brave’de sayfayı açamadım.") }
             for _ in 0..<12 {
                 try? await Task.sleep(nanoseconds:300_000_000)
-                guard !Task.isCancelled else { return denied() }
-                guard let active = brave(getURL), let current = URL(string:active), current.host == url.host,
-                      current.path == url.path, current.query == url.query else { continue }
-                if action != "oynat" { return .ok("Brave’de doğrulanan adres: "+active) }
-                guard let id = runJS("new URL(document.querySelector('a#video-title[href*=\"watch?\"]')?.href || location.href).searchParams.get('v') || ''"),
-                      id.range(of:"^[A-Za-z0-9_-]{11}$",options:.regularExpression) != nil else { continue }
-                guard brave(getURL) == active, brave("set URL of active tab of front window to \"https://www.youtube.com/watch?v=" + id + "\"") != nil else { return failure }
-                for _ in 0..<10 {
-                    try? await Task.sleep(nanoseconds:400_000_000)
-                    guard !Task.isCancelled else { return denied() }
-                    if brave(getURL)?.contains("youtube.com/watch?v="+id) == true,
-                       let title = runJS("document.querySelector('video')?.paused === false ? document.title : ''"), !title.isEmpty {
-                        return .ok("YouTube’da oynuyor: "+title)
-                    }
+                guard !Task.isCancelled, !cancelled else { return denied() }
+                guard let active = brave(getURL), let current = URL(string:active) else { continue }
+                if action == "youtube" || action == "oynat" {
+                    guard M6.youtubePage(active) == .results(value) else { continue }
+                } else {
+                    guard current.host == url.host, current.path == url.path, current.query == url.query else { continue }
                 }
-                break
+                if action != "oynat" { return .ok("Brave’de doğrulanan adres: "+active) }
+                return await youtubePlayback(active)
             }
-            return failure
+            return .error("Brave’e açma isteği gitti ama hedef sekmeyi doğrulayamadım.")
         }
-        guard let active = brave(getURL), let url = M6.webURL(active) else { return failure }
+        guard let active = brave(getURL), M6.webURL(active) != nil else { return failure }
+        if ["oynat","devam","duraklat"].contains(action) {
+            guard let page = M6.youtubePage(active) else { return .error("Etkin sekmede YouTube videosu veya araması açık değil.") }
+            let target: String
+            if case .results = page { target = "İlk YouTube sonucunu oynat" }
+            else { target = action == "duraklat" ? "Videoyu duraklat" : "Videoyu başlat" }
+            guard approve(target,active) else { return denied() }
+            return await youtubePlayback(active, pause: action == "duraklat")
+        }
         guard approve("Brave • "+action,active+"\n"+value+"\nOkuma ve listelemede içerik Claude’a gönderilir.") else { return denied() }
         guard brave(getURL) == active else { return failure }
         switch action {
@@ -533,14 +618,6 @@ extension MacToolExecutor {
             if let n = Int(value), n > 0, brave("set active tab index of front window to \(n)\nreturn (active tab index of front window) as text") == String(n) { return .ok("Sekme seçildi.") }
         case "kapat":
             if brave("close active tab of front window") != nil, brave(getURL) != active { return .ok("Sekme kapatıldı.") }
-        case "duraklat","devam":
-            guard ["www.youtube.com","youtube.com"].contains(url.host ?? "") else { return failure }
-            let pause = action == "duraklat"
-            _ = runJS(pause ? "document.querySelector('video').pause()" : "document.querySelector('video').play()")
-            try? await Task.sleep(nanoseconds:350_000_000)
-            if brave(getURL) == active, runJS("String(document.querySelector('video')?.paused)") == (pause ? "true":"false") {
-                return .ok(pause ? "Video duraklatıldı." : "Video oynuyor.")
-            }
         default: break
         }
         return failure

@@ -80,7 +80,7 @@ final class WhisperListener: Listener {
     static let sampleRate = 16_000.0
     var onMicrophone: ((MicrophoneHealth.State) -> Void)?
     var onDecodeFailure: (() -> Void)?
-    var onInputFailure: (() -> Void)?
+    var onInputRetry: ((String) -> Void)?
     var onSpeech: (() -> Void)?
     var onRejected: (() -> Void)?
     var onTranscribing: (() -> Void)?
@@ -95,9 +95,13 @@ final class WhisperListener: Listener {
     private var monitor: Timer?
     private var health = MicrophoneHealth(now: ProcessInfo.processInfo.systemUptime)
     private var lastState: MicrophoneHealth.State = .waiting
-    private var restarted = false
+    private var recovery = InputRecovery()
+    private var retry: Task<Void, Never>?
+    private var captureID = 0
     private var tapEpoch = 0
-    var microphoneState: MicrophoneHealth.State { health.state(at: ProcessInfo.processInfo.systemUptime) }
+    var microphoneState: MicrophoneHealth.State {
+        retry == nil ? health.state(at: ProcessInfo.processInfo.systemUptime) : .stalled
+    }
     private var generation = 0
     private let server: WhisperServer
     private var engine = AVAudioEngine()
@@ -153,7 +157,9 @@ final class WhisperListener: Listener {
         preRoll.removeAll()
         finish(nil)
         resetInput()
-        restarted = false
+        retry?.cancel()
+        retry = nil
+        recovery.connected()
     }
 
     private func resetInput() {
@@ -179,28 +185,48 @@ final class WhisperListener: Listener {
         let state = microphoneState
         guard state != lastState else { return }
         lastState = state
-        if state == .receiving { restarted = false }
+        if state == .receiving { recovery.connected() }
         onMicrophone?(state)
     }
 
     private func checkInput() {
         reportState()
-        // Digital silence can mean mute. Keep the tap alive once it has been
-        // retried. Missing callbacks instead require a new engine and format.
-        guard lastState == .stalled || (lastState == .silent && !restarted) else { return }
-        if restarted {
-            monitor?.invalidate()
-            onInputFailure?()
-            return
+        guard recovery.shouldReconnect(lastState) else { return }
+        scheduleRetry(reason: "Mikrofondan veri gelmiyor.")
+    }
+
+    private func connectInput() {
+        guard retry == nil else { return }
+        do { try startEngine() }
+        catch {
+            let code = (error as NSError).code
+            scheduleRetry(reason: "Ses girişi henüz hazır değil (\(code)).")
         }
-        restarted = true
+    }
+
+    private func scheduleRetry(reason: String) {
+        guard retry == nil else { return }
         resetInput()
-        do { try startEngine() } catch { onInputFailure?() }
+        let epoch = tapEpoch
+        let session = generation
+        let delay = recovery.nextDelay()
+        retry = Task { [weak self] in
+            do { try await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000)) }
+            catch { return }
+            guard let self, self.generation == session, self.tapEpoch == epoch else { return }
+            self.retry = nil
+            self.connectInput()
+        }
+        if recovery.attempts == 1 { onInputRetry?(reason) }
+        onMicrophone?(.stalled)
     }
 
     private func capture(timeout: TimeInterval) async -> [Float]? {
         finish(nil)
-        do { try startEngine() } catch { resetInput(); onInputFailure?(); return nil }
+        connectInput()
+        captureID += 1
+        let currentCapture = captureID
+        let deadline = ProcessInfo.processInfo.systemUptime + timeout
         var fresh = VoiceActivity()
         fresh.noiseFloor = activity.noiseFloor
         activity = fresh
@@ -209,9 +235,10 @@ final class WhisperListener: Listener {
         if collecting { activity.resumeSpeech() }
         return await withCheckedContinuation { continuation in
             self.continuation = continuation
-            timeoutTimer = Timer.scheduledTimer(withTimeInterval: timeout, repeats: false) { [weak self] _ in
+            timeoutTimer = Timer.scheduledTimer(withTimeInterval: min(timeout, 0.25), repeats: true) { [weak self] _ in
                 Task { @MainActor in
-                    guard let self, !self.collecting else { return }
+                    guard let self, self.captureID == currentCapture, !self.collecting,
+                          ProcessInfo.processInfo.systemUptime >= deadline else { return }
                     self.finish(nil)
                 }
             }

@@ -248,6 +248,21 @@ extension VoiceActivity {
 }
 
 
+/// Keep retrying a lost input while listening is enabled. A stream of
+/// zero-valued buffers is a live (possibly muted) input and needs no reset.
+public struct InputRecovery {
+    public private(set) var attempts = 0
+    public init() {}
+    public mutating func nextDelay() -> TimeInterval {
+        let delays: [TimeInterval] = [0.4, 1, 2, 4, 8]
+        let delay = delays[min(attempts, delays.count - 1)]
+        attempts = min(attempts + 1, delays.count)
+        return delay
+    }
+    public mutating func connected() { attempts = 0 }
+    public func shouldReconnect(_ state: MicrophoneHealth.State) -> Bool { state == .stalled }
+}
+
 /// Monotonic times only. No samples or transcripts are retained here.
 public struct MicrophoneHealth {
     public enum State: Equatable { case waiting, receiving, silent, stalled }

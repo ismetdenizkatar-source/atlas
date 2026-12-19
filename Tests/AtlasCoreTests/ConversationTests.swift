@@ -146,3 +146,19 @@ extension ConversationTests {
         XCTAssertFalse(reply.contains("yazıyla"))
     }
 }
+
+extension ConversationTests {
+    @MainActor
+    func testWhisperQuestionUsesLiveStatusLocally() async throws {
+        let transport = FakeTransport()
+        let c = Conversation(client: ClaudeClient(apiKey:"k",transport:transport),userName:nil)
+        for state in ["Yerel Whisper etkin ve mikrofon sinyali geliyor.", "Whisper kurulu, şu anda Apple Speech etkin."] {
+            for question in ["Yerel Whisper'ın çalışıyor sanırım.", "Atlas, Whisper kurulu mu?", "Yerel Whisper etkin mi?"] {
+                let reply = try await c.send(question, spoken:true, voiceStatus:state)
+                XCTAssertEqual(reply,state)
+            }
+        }
+        XCTAssertTrue(transport.requests.isEmpty)
+        XCTAssertNil(Conversation.microphoneReply("Whisper nasıl çalışıyor?",spoken:true,status:nil))
+    }
+}

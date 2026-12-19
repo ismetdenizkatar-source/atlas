@@ -60,3 +60,18 @@ final class M6LoopTests: XCTestCase {
         XCTAssertFalse(c.history.contains { $0.text.contains("özel-pencere") || $0.text.contains("AQID") })
     }
 }
+
+extension M6Tests {
+    func testYouTubeActivePageAndFollowUp() {
+        XCTAssertEqual(M6.videoCommand("Videoyu başlatabilirsin bu arada."), "oynat")
+        XCTAssertEqual(M6.videoCommand("Atlas, videoyu duraklat."), "duraklat")
+        XCTAssertNil(M6.videoCommand("Videoyu başlatma."))
+        for query in ["Santis%20Rastafari", "Santis+Rastafari"] {
+            XCTAssertEqual(M6.youtubePage("https://www.youtube.com/results?search_query=" + query + "&sp=abc"), .results("Santis Rastafari"))
+        }
+        XCTAssertEqual(M6.youtubePage("https://www.youtube.com/watch?t=2&v=abc-5678_01"), .video("abc-5678_01"))
+        for invalid in ["https://www.youtube.com.evil.test/watch?v=abc-5678_01", "https://www.youtube.com/watch?v=short", "https://youtube.com:8080/results?search_query=abc", "https://youtube.com/watch?v=abc%22%205678_01"] {
+            XCTAssertNil(M6.youtubePage(invalid))
+        }
+    }
+}

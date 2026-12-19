@@ -110,3 +110,38 @@ extension M6 {
         }
     }
 }
+
+extension M6 {
+    public static func videoCommand(_ input: String) -> String? {
+        var command = input
+        if case .command(let rest) = WakeWord.parse(input) { command = rest }
+        let phrase = WakeWord.fold(command)
+        switch phrase {
+        case "videoyu oynat", "videoyu aç", "videoyu başlat", "videoyu başlatabilirsin",
+             "videoyu başlatabilirsin bu arada", "videoyu başlatır mısın", "videoya devam et",
+             "videoyu devam ettir", "ilk videoyu oynat", "ilk videoyu aç": return "oynat"
+        case "videoyu durdur", "videoyu duraklat": return "duraklat"
+        default: return nil
+        }
+    }
+
+    public enum YouTubePage: Equatable {
+        case results(String), video(String)
+    }
+
+    public static func youtubePage(_ raw: String) -> YouTubePage? {
+        guard let url = webURL(raw), ["www.youtube.com","youtube.com","m.youtube.com"].contains(url.host ?? ""),
+              let comps = URLComponents(url: url, resolvingAgainstBaseURL: false) else { return nil }
+        let key = url.path == "/results" ? "search_query" : "v"
+        guard let encoded = comps.percentEncodedQueryItems?.first(where: { $0.name == key })?.value,
+              let value = encoded.replacingOccurrences(of:"+", with:" ").removingPercentEncoding,
+              !value.isEmpty else { return nil }
+        if url.path == "/results" { return .results(value) }
+        if url.path == "/watch", validVideoID(value) { return .video(value) }
+        return nil
+    }
+
+    public static func validVideoID(_ id: String) -> Bool {
+        id.utf8.count == 11 && id.utf8.allSatisfy { (48...57).contains($0) || (65...90).contains($0) || (97...122).contains($0) || $0 == 45 || $0 == 95 }
+    }
+}

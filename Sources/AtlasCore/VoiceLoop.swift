@@ -21,6 +21,7 @@ public enum VoiceEvent: Equatable {
 /// The spoken conversation: listen → think → speak → listen for a follow-up, and the "Atlas" listening mode.
 @MainActor
 public final class VoiceLoop {
+    public static let microphoneOff = "ATLAS’ın mikrofonunu ve dinleme modunu kapattım."
     public static let goodbye = "Tamam, ihtiyacın olursa buradayım."
     public static let efendim = "Efendim?"
     public static let listeningModeExpired = "Dinleme modu 10 dakika dolduğu için kapandı. Tekrar açmak için menüden Dinleme Modu'nu seç."
@@ -109,6 +110,12 @@ public final class VoiceLoop {
                 utterance = heard
             }
 
+            if WakeWord.microphoneOff(utterance) {
+                onEvent(.heard(utterance))
+                cancel()
+                onEvent(.replied(Self.microphoneOff))
+                break
+            }
             if case .wakeOnly = WakeWord.parse(utterance) {
                 await say(Self.efendim)
                 continue

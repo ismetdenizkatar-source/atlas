@@ -192,3 +192,37 @@ extension VoiceLoopTests {
         XCTAssertEqual(listener.timeouts, [55, 8, 55, 8, 8])
     }
 }
+
+extension VoiceLoopTests {
+    func testMicrophoneOffReallyEndsWakeLoopWithoutModelCall() async {
+        let mic = FakeListener(["Atlas, mikrofon kapat.", "Atlas saat kaç?"])
+        let speaker = FakeSpeaker()
+        let loop = makeLoop(mic, speaker)
+        await loop.runListeningMode(until: nil)
+        XCTAssertTrue(asked.isEmpty)
+        XCTAssertTrue(mic.stopped)
+        XCTAssertTrue(speaker.stopped)
+        XCTAssertTrue(speaker.spoken.isEmpty)
+        XCTAssertTrue(events.contains(.replied(VoiceLoop.microphoneOff)))
+        XCTAssertEqual(mic.timeouts, [55])
+        XCTAssertFalse(loop.isRunning)
+    }
+
+    func testStopInFollowUpDoesNotResumeWakeListening() async {
+        let mic = FakeListener(["Atlas", "Atlas, mikrofonu kapatır mısın?", "Atlas"])
+        let loop = makeLoop(mic, FakeSpeaker())
+        await loop.runListeningMode(until: nil)
+        XCTAssertTrue(mic.stopped)
+        XCTAssertTrue(asked.isEmpty)
+        XCTAssertEqual(mic.timeouts, [55, 8])
+    }
+
+    func testStopIsAnExplicitRequest() async {
+        for text in ["dinlemeyi kapat", "Atlas, dinleme modunu kapat", "Mikrofonu durdur."] {
+            XCTAssertTrue(WakeWord.microphoneOff(text))
+        }
+        for text in ["mikrofonu kapatma", "mikrofonu kapat dedim mi", "müziği kapat", "mikrofon açık mı", "sadece kapat"] {
+            XCTAssertFalse(WakeWord.microphoneOff(text))
+        }
+    }
+}
