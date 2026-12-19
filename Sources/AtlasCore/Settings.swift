@@ -41,6 +41,12 @@ public final class Settings {
         set { defaults.set(newValue, forKey: "listenOnLaunch") }
     }
 
+    /// Apple's voice processing (echo cancellation + noise suppression) on the microphone. Experimental, off by default.
+    public var noiseReduction: Bool {
+        get { defaults.object(forKey: "noiseReduction") as? Bool ?? false }
+        set { defaults.set(newValue, forKey: "noiseReduction") }
+    }
+
     public var apiKey: String? { secrets.read() }
     public var hasKey: Bool { !(apiKey ?? "").isEmpty }
 
@@ -53,4 +59,18 @@ public final class Settings {
     public func removeKey() throws {
         try secrets.delete()
     }
+}
+
+/// Voice processing is tried once per session; if this microphone cannot start with it, ATLAS goes back to plain input.
+public struct VoiceProcessingPolicy {
+    public static let failureNotice = "Gürültü engelleme bu mikrofonla açılamadı, normal dinlemeye döndüm."
+    private let enabled: Bool
+    private var broken = false
+
+    public init(enabled: Bool) { self.enabled = enabled }
+
+    public var shouldEnable: Bool { enabled && !broken }
+    public var notice: String? { broken ? Self.failureNotice : nil }
+
+    public mutating func failed() { broken = true }
 }
