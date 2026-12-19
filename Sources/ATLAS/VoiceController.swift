@@ -24,6 +24,7 @@ final class VoiceController {
     private var announced = false
     private var waitingForWake = false
     private var preparing = false
+    private var sessionID = 0
     private var loop: VoiceLoop?
     private var listener: Listener?
 
@@ -34,6 +35,7 @@ final class VoiceController {
         speaker = PiperSpeaker(paths: paths, settings: settings)
         whisper = WhisperServer(paths: paths, settings: settings)
         whisperListener = WhisperListener(server: whisper)
+        chat.stopMicrophone = { [weak self] in self?.stopAll() }
         chat.voiceStatus = { [weak self] in self?.diagnostic ?? "Dinleme durumu bilinmiyor." }
         whisperListener.onMicrophone = { [weak self] state in
             guard let self, self.listener === self.whisperListener else { return }
@@ -46,10 +48,10 @@ final class VoiceController {
         whisperListener.onDecodeFailure = { [weak chat] in
             chat?.setStatus("Ses alındı ama yerel Whisper yanıt vermedi. Tekrar seslen.")
         }
-        whisperListener.onInputFailure = { [weak self] in
+        whisperListener.onInputRetry = { [weak self] reason in
             guard let self else { return }
-            self.chat.append("BİLGİ", "Mikrofon akışı başlatılamadı. Sistem Ayarları → Ses → Giriş bölümünde seçili mikrofonu kontrol edip dinlemeyi yeniden aç.")
-            self.stopAll()
+            self.announced = false
+            self.chat.append("BİLGİ", reason + " Otomatik olarak yeniden bağlanmayı deniyorum.")
         }
         whisperListener.onSpeech = { [weak chat] in chat?.setStatus("Dinliyorum · Ses algılandı…") }
         whisperListener.onLevel = { [weak chat] level in chat?.orb.microphone = level }
@@ -68,14 +70,16 @@ final class VoiceController {
 
     private var diagnostic: String {
         if preparing { return "Dinleme hazırlanıyor. Mikrofon henüz doğrulanmadı." }
-        guard isActive else { return "Dinleme modu kapalı." }
+        guard isActive else {
+            return whisper.isInstalled ? "Yerel Whisper kurulu. Dinleme kapalı." : "Dinleme kapalı. Seçili Whisper modeli kurulu görünmüyor."
+        }
         let mode = listeningMode ? "Dinleme modu açık." : "Tek seferlik dinleme açık."
-        guard listener === whisperListener else { return mode + " Apple Speech kullanılıyor. Mikrofon seviyesini doğrulayamıyorum." }
+        guard listener === whisperListener else { return mode + (whisper.isInstalled ? " Whisper kurulu, şu anda Apple Speech etkin." : " Apple Speech etkin, seçili Whisper modeli kurulu görünmüyor.") }
         switch whisperListener.microphoneState {
         case .waiting: return mode + " Whisper mikrofon sinyalini bekliyor."
-        case .receiving: return mode + " Yerel Whisper için mikrofon sinyali var. Bu, “Atlas” kelimesinin tanındığını göstermez."
-        case .stalled: return mode + " Mikrofondan veri gelmiyor."
-        case .silent: return mode + " Mikrofon yalnızca sessizlik gönderiyor. Ses ayarlarından giriş aygıtını kontrol et."
+        case .receiving: return mode + " Yerel Whisper etkin ve mikrofon sinyali geliyor."
+        case .stalled: return mode + " Yerel Whisper seçili, mikrofon bağlantısı yenileniyor."
+        case .silent: return mode + " Yerel Whisper seçili, mikrofon yalnızca sessizlik gönderiyor."
         }
     }
 
@@ -138,6 +142,7 @@ final class VoiceController {
     }
 
     func stopAll() {
+        sessionID += 1
         conversation()?.cancelPending()
         whisperListener.interrupt = nil
         speaking = false
@@ -163,6 +168,7 @@ final class VoiceController {
     /// Picks the listener, checks permissions and builds a fresh loop. nil when something is missing.
     private func prepare() async -> VoiceLoop? {
         guard !preparing, !isActive else { return nil }
+        let session = sessionID
         preparing = true
         defer { preparing = false }
         guard conversation() != nil else {
@@ -176,6 +182,7 @@ final class VoiceController {
                 chat.append("BİLGİ", "Mikrofon izni yok. Sistem Ayarları → Gizlilik ve Güvenlik → Mikrofon bölümünden ATLAS'a izin ver.")
                 return nil
             }
+            guard session == sessionID else { return nil }
             chat.setStatus("Dinleme hazırlanıyor…")
             if await whisper.ensureRunning() {
                 chosen = whisperListener
@@ -183,6 +190,7 @@ final class VoiceController {
                 chat.append("BİLGİ", "Whisper başlatılamadı, şimdilik Apple'ın konuşma tanımasını kullanıyorum. Ayarlar → Dinleme → Dinlemeyi Kur ile yeniden kurabilirsin.")
             }
         }
+        guard session == sessionID else { return nil }
         if chosen === appleListener {
             if let problem = await SpeechListener.requestPermissions() {
                 chat.append("BİLGİ", problem)
@@ -194,6 +202,7 @@ final class VoiceController {
             }
         }
 
+        guard session == sessionID else { return nil }
         listener = chosen
         let loop = VoiceLoop(
             listener: chosen,

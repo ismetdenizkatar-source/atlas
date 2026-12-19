@@ -105,6 +105,11 @@ public final class Conversation {
         let q = WakeWord.fold(query)
         let source = spoken ? "Bu mesaj mikrofon üzerinden geldi." : "Bu mesaj yazıyla geldi. Sesini duyduğumu bundan anlayamam."
         let state = status ?? "Mikrofon durumunu doğrulayamıyorum."
+        let engineQuestion = #"^(?:yerel )?(?:whisper|visper|wisper)(?:['’]?(?:ın|in|ın mı|im))? (?:kurulu|kurulmuş|etkin|açık|aktif|çalışıyor|çalışıyorsun|kullanılıyor|devrede)(?: mu| mü| mı| mi)?(?: sanırım| herhalde| galiba)?$"#
+        if q.range(of: engineQuestion, options: .regularExpression) != nil ||
+            ["hangi ses tanıma sistemini kullanıyorsun", "hangi dinleme motoru açık", "whisper mı kullanıyorsun", "yerel whisper mı kullanıyorsun"].contains(q) {
+            return state
+        }
         switch q {
         case "beni duyuyor musun", "beni duyuyon mu", "duyuyor musun", "sesim geliyor mu", "nasıl duyuyon konuşmuyorum", "nasıl duyuyorsun konuşmuyorum":
             return source + " " + state
@@ -116,6 +121,12 @@ public final class Conversation {
 
     /// The tool loop. Assistant blocks are sent back exactly as received; only the final text enters history.
     private func runWithTools(_ window: [ChatMessage], system: String, maxTokens: Int, executor: ToolExecutor) async throws -> (String, [String]) {
+        if executor is SessionContext, let action = M6.videoCommand(window.last?.text ?? "") {
+            try Task.checkCancellation()
+            let result = await executor.run("brave",input:["islem":.string(action)])
+            onToolUse?("brave",result.text)
+            return (result.text, ["[İşlem: brave → Video denetimi]"])
+        }
         let recent = window.dropLast().suffix(4).contains { $0.role == .assistant && $0.text.contains("[İşlem: muzik →") }
         if let command = M6.mediaCommand(window.last?.text ?? "", recent:recent), executor is SessionContext {
             try Task.checkCancellation()

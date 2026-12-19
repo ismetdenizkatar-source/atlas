@@ -7,6 +7,7 @@ final class ChatWindowController: NSWindowController {
     let orb = VoiceOrb()
     var conversation: Conversation?
     var onNeedSettings: (() -> Void)?
+    var stopMicrophone: (() -> Void)?
     var voiceStatus: (() -> String)?
     private var currentVoiceStatus = "Hazır"
     var onTalk: (() -> Void)?
@@ -145,6 +146,13 @@ final class ChatWindowController: NSWindowController {
     }
 
     @objc private func send() {
+        if WakeWord.microphoneOff(input.stringValue), let stopMicrophone {
+            append("SEN · YAZI", input.stringValue)
+            input.stringValue = ""
+            stopMicrophone()
+            append("ATLAS", VoiceLoop.microphoneOff)
+            return
+        }
         guard let conversation else {
             showInfo(AtlasError.missingKey.turkishMessage, link: nil)
             onNeedSettings?()

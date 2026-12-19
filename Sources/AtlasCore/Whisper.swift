@@ -248,6 +248,21 @@ extension VoiceActivity {
 }
 
 
+/// Keep retrying a lost input while listening is enabled. A stream of
+/// zero-valued buffers is a live (possibly muted) input and needs no reset.
+public struct InputRecovery {
+    public private(set) var attempts = 0
+    public init() {}
+    public mutating func nextDelay() -> TimeInterval {
+        let delays: [TimeInterval] = [0.4, 1, 2, 4, 8]
+        let delay = delays[min(attempts, delays.count - 1)]
+        attempts = min(attempts + 1, delays.count)
+        return delay
+    }
+    public mutating func connected() { attempts = 0 }
+    public func shouldReconnect(_ state: MicrophoneHealth.State) -> Bool { state == .stalled }
+}
+
 /// Monotonic times only. No samples or transcripts are retained here.
 public struct MicrophoneHealth {
     public enum State: Equatable { case waiting, receiving, silent, stalled }
@@ -348,5 +363,27 @@ public struct PlaybackReference {
             if dot * dot > 0.16 * energy * power { return true }
         }
         return false
+    }
+}
+
+/// One instance per input tap. Record delivery on the audio callback so a
+/// busy UI or synchronous Apple event cannot masquerade as a lost microphone.
+/// The audio thread skips a measurement rather than waiting for a reader.
+public final class InputHeartbeat: @unchecked Sendable {
+    private let lock = NSLock()
+    private var health: MicrophoneHealth
+
+    public init(now: TimeInterval) { health = MicrophoneHealth(now: now) }
+
+    public func observe(rms: Float, now: TimeInterval) {
+        guard lock.try() else { return }
+        defer { lock.unlock() }
+        health.observe(rms: rms, now: now)
+    }
+
+    public func state(at now: TimeInterval) -> MicrophoneHealth.State {
+        lock.lock()
+        defer { lock.unlock() }
+        return health.state(at: now)
     }
 }

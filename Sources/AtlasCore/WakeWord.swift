@@ -22,6 +22,14 @@ public enum WakeWord {
         return rest.isEmpty ? .wakeOnly : .command(rest)
     }
 
+    /// This ends the entire ATLAS listening session, including the wake loop.
+    public static func microphoneOff(_ transcript: String) -> Bool {
+        var command = transcript
+        if case .command(let rest) = parse(transcript) { command = rest }
+        let q = fold(command)
+        return q.range(of: #"^(?:lütfen )?(?:mikrofon(?:u|unu)?|dinleme modu(?:nu|n)?|dinlemeyi|sesli dinlemeyi) (?:kapat|durdur|kapatır mısın|durdurur musun|kapatabilir misin|devre dışı bırak)(?: lütfen)?$"#, options: .regularExpression) != nil
+    }
+
     public static func isEnd(_ utterance: String) -> Bool {
         endPhrases.contains(fold(utterance))
     }
