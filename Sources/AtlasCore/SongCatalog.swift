@@ -1,4 +1,7 @@
 import Foundation
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
 
 public struct SongOption: Equatable, Sendable {
     public let title: String
@@ -39,6 +42,7 @@ extension M6 {
     /// Start with the complete request. A misheard name may hide the right
     /// recording entirely, so search two smaller terms only on a weak result.
     public static func resolveSong(_ query: String,
+        lookup: (@Sendable (Int64, String) async -> (Data, Int)?)? = nil,
         fetch: @escaping @Sendable (String) async -> (Data, Int)?) async -> CatalogResult {
         guard !Task.isCancelled, musicSearch(query) != nil,
               let (data, status) = await fetch(query), !Task.isCancelled,
@@ -61,7 +65,52 @@ extension M6 {
             }
         }
         guard !Task.isCancelled else { return .unknown }
-        return matcher.rank(page).result
+        let ranked = matcher.rank(page)
+        guard !ranked.exact, let lookup, let artistID = matcher.artistID(in:page) else { return ranked.result }
+        // Apple can omit the right recording from text search. Resolve the
+        // exact artist's catalog and then a matching single, if available.
+        guard let (bytes, code) = await lookup(artistID,"song"), !Task.isCancelled,
+              let catalog = SongPage(bytes,code,limit:201) else { return .unknown }
+        page.rows += catalog.rows
+        page.incomplete = page.incomplete || catalog.incomplete
+        let artistMatch = matcher.rank(page)
+        if artistMatch.exact { return artistMatch.result }
+        guard !Task.isCancelled, let (albums,status) = await lookup(artistID,"album"), status == 200,
+              let root = try? JSONDecoder().decode(JSONValue.self,from:albums),
+              let releases = root["results"]?.arrayValue, releases.count <= 201,
+              root["resultCount"]?.doubleValue == Double(releases.count) else { return .unknown }
+        for album in releases {
+            guard let id = album["collectionId"]?.doubleValue, id > 0, id < 1e15, id.rounded() == id,
+                  let name = album["collectionName"]?.stringValue,
+                  let by = album["artistName"]?.stringValue,
+                  album["artistId"]?.doubleValue == Double(artistID) else { continue }
+            let title = name.replacingOccurrences(of:#"(?i)\s+-\s+(?:single|ep)$"#,with:"",options:.regularExpression)
+            let a = SongMatcher.key(by), t = SongMatcher.key(title)
+            guard matcher.whole == a+t || matcher.whole == t+a else { continue }
+            guard !Task.isCancelled, let (data,status) = await lookup(Int64(id),"song"),
+                  let release = SongPage(data,status,limit:201) else { return .unknown }
+            page.rows += release.rows
+            let found = matcher.rank(page)
+            return found.exact ? found.result : .unknown
+        }
+        return artistMatch.result
+    }
+
+    public static func appleCatalog(_ query: String) async -> CatalogResult {
+        await resolveSong(query,lookup: { id, entity in
+            guard let url = URL(string:"https://itunes.apple.com/lookup?id=\(id)&country=TR&entity=\(entity)&limit=200") else { return nil }
+            return await appleData(url)
+        }, fetch: { term in
+            guard let url = catalogURL(term:term,expanded:term != query) else { return nil }
+            return await appleData(url)
+        })
+    }
+
+    private static func appleData(_ url: URL) async -> (Data,Int)? {
+        guard !Task.isCancelled,
+              let (data,response) = try? await URLSession.shared.data(for:URLRequest(url:url,timeoutInterval:5)),
+              let http = response as? HTTPURLResponse else { return nil }
+        return (data,http.statusCode)
     }
 
     public static func catalogURL(term: String, expanded: Bool) -> URL? {
@@ -90,6 +139,7 @@ private struct SongPage: Sendable {
     struct Row: Sendable {
         let song: SongOption
         let native: URL?
+        let artistID: Int64?
     }
     var rows: [Row] = []
     var incomplete = false
@@ -101,6 +151,7 @@ private struct SongPage: Sendable {
               root["resultCount"]?.doubleValue == Double(hits.count) else { return nil }
         capped = hits.count == limit
         for hit in hits {
+            if ["artist","collection"].contains(hit["wrapperType"]?.stringValue ?? "") { continue }
             if let kind = hit["kind"]?.stringValue, kind != "song" { continue }
             guard let title = hit["trackName"]?.stringValue, let artist = hit["artistName"]?.stringValue,
                   !title.isEmpty, !artist.isEmpty, (title + artist).count <= 300,
@@ -114,7 +165,9 @@ private struct SongPage: Sendable {
                let id = hit["trackId"]?.doubleValue, id > 0, id < 1e15, id.rounded() == id {
                 native = URL(string:"music://music.apple.com/tr/song/\(Int64(id))?app=music&play=1")
             }
-            rows.append(Row(song: SongOption(title:title,artist:artist), native:native))
+            var artistID: Int64?
+            if let id = hit["artistId"]?.doubleValue, id > 0, id < 1e15, id.rounded() == id { artistID = Int64(id) }
+            rows.append(Row(song: SongOption(title:title,artist:artist), native:native,artistID:artistID))
         }
     }
 }
@@ -215,6 +268,20 @@ struct SongMatcher {
         if uncertain { return .uncertainPair }
         if Self.close(whole,title) { return .similarTitle }
         return .none
+    }
+
+    fileprivate func artistID(in page: SongPage) -> Int64? {
+        let parts = Set(splits.flatMap { [$0.0,$0.1] })
+        var best = 0
+        var counts: [Int64:Int] = [:]
+        for row in page.rows {
+            guard let id = row.artistID else { continue }
+            let name = Self.key(row.song.artist)
+            guard name.count >= 3, name.count >= best, parts.contains(name) else { continue }
+            if name.count > best { counts.removeAll(); best = name.count }
+            counts[id,default:0] += 1
+        }
+        return counts.max { $0.value < $1.value }?.key
     }
 
     fileprivate func rank(_ page: SongPage) -> (result: M6.CatalogResult, exact: Bool) {

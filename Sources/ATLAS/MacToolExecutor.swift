@@ -547,12 +547,7 @@ extension MacToolExecutor {
         let openedApp = await openMusic(search)
         guard !Task.isCancelled, !cancelled else { return denied() }
         // The network search does not depend on keyboard access to Music.
-        async let lookup = M6.resolveSong(query) { term in
-            guard let url = M6.catalogURL(term:term,expanded:term != query),
-              let (data,response) = try? await URLSession.shared.data(for:URLRequest(url:url,timeoutInterval:5)),
-                  let http = response as? HTTPURLResponse else { return nil }
-            return (data,http.statusCode)
-        }
+        async let lookup = M6.appleCatalog(query)
         var submitted = false
         if openedApp && accessibilityTrusted {
             try? await Task.sleep(nanoseconds: 180_000_000)

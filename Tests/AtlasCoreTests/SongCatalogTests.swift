@@ -150,44 +150,29 @@ extension SongCatalogTests {
     }
 }
 
-#if canImport(FoundationNetworking)
-import FoundationNetworking
-#endif
-
 extension SongCatalogTests {
-    // Public catalog smoke test for CI. No user input, account or playback.
+    func testArtistLookupAfterTextSearchMisses() async {
+        let result = await M6.resolveSong("Nova Signal",lookup:{ id, kind in
+            guard id == 321, kind == "song" else { return nil }
+            return (page([("Nova","Signal")]),200)
+        },fetch:{ term in
+            guard term == "Nova" else { return (page([]),200) }
+            return (Data(#"{"resultCount":1,"results":[{"artistName":"Nova","artistId":321,"trackName":"South"}]}"#.utf8),200)
+        })
+        assertTrack(result,"Nova","Signal")
+    }
+
     func testLiveCatalogExample() async throws {
         guard ProcessInfo.processInfo.environment["GITHUB_ACTIONS"] == "true" else {
-            throw XCTSkip("Live Apple catalog check runs only on CI")
+            throw XCTSkip("Public catalog check runs only on CI")
         }
-        let query = "santiz rastafari"
-        let result = await M6.resolveSong(query) { term in
-            guard let url = M6.catalogURL(term:term,expanded:term != query),
-                  let (data,response) = try? await URLSession.shared.data(for:URLRequest(url:url,timeoutInterval:5)),
-                  let http = response as? HTTPURLResponse else { return nil }
-            if let rows = (try? JSONDecoder().decode(JSONValue.self,from:data))?["results"]?.arrayValue {
-                let labels = rows.compactMap { row -> String? in
-                    guard let a = row["artistName"]?.stringValue, let t = row["trackName"]?.stringValue else { return nil }
-                    return a + " / " + t
-                }
-                print("Catalog check",term,http.statusCode,rows.count,labels.prefix(5),labels.filter { $0.lowercased().contains("santiz") && $0.lowercased().contains("rasta") }.prefix(4))
-            }
-            return (data,http.statusCode)
+        let result = await M6.appleCatalog("santiz rastafari")
+        guard case .track(let title,let artist,let url) = result else {
+            return XCTFail("Expected an exact Apple catalog result, got \(result)")
         }
-        guard case .track(let title,let artist,_) = result else {
-            for suffix in ["lookup?id=1821506881&country=TR","search?term=santiz+rastafari&country=US&entity=song&limit=10","search?term=santiz+rastafari&country=TR&entity=musicTrack&limit=10"] {
-                let url = URL(string:"https://itunes.apple.com/" + suffix)!
-                if let (data,_) = try? await URLSession.shared.data(for:URLRequest(url:url,timeoutInterval:6)),
-                   let rows = (try? JSONDecoder().decode(JSONValue.self,from:data))?["results"]?.arrayValue {
-                    print("Other metadata",suffix,rows.compactMap { row -> String? in
-                        guard let a = row["artistName"]?.stringValue, let t = row["trackName"]?.stringValue else { return nil }
-                        return a + " / " + t
-                    })
-                }
-            }
-            throw XCTSkip("Live Apple catalog did not yield an exact track: \(result)")
-        }
+        print("Confirmed catalog result",artist,title,url.lastPathComponent)
         XCTAssertEqual(artist.lowercased(),"santiz")
         XCTAssertEqual(title.lowercased(),"rastafari")
+        XCTAssertEqual(url.lastPathComponent,"1821506881")
     }
 }
