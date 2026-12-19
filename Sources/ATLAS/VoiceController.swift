@@ -150,6 +150,13 @@ final class VoiceController {
     func toggleTalk() {
         if speaking { speaker.stop(); return }
         if isActive {
+            // In listening mode the shortcut means "Atlas", not "stop listening" (that is in the menu).
+            if listeningMode, listener === whisperListener {
+                guard waitingForWake else { return }
+                if musicPlaying { lowerMusic?(true) }
+                whisperListener.inject("Atlas")
+                return
+            }
             stopAll()
             return
         }
