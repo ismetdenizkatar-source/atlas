@@ -201,7 +201,7 @@ extension M6LoopTests {
         XCTAssertTrue(denied.contains("bu kopya"))
         session.accessibilityTrusted = true
         let allowed = try await c.send("Erişilebilirlik iznin açık mı?")
-        XCTAssertTrue(allowed.contains("izin veriyor"))
+        XCTAssertTrue(allowed.contains("Erişilebilirlik izni veriyor"))
         XCTAssertEqual(fake.requests.count,1)
     }
 

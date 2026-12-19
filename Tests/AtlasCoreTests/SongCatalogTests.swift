@@ -165,10 +165,26 @@ extension SongCatalogTests {
             guard let url = M6.catalogURL(term:term,expanded:term != query),
                   let (data,response) = try? await URLSession.shared.data(for:URLRequest(url:url,timeoutInterval:5)),
                   let http = response as? HTTPURLResponse else { return nil }
-            print("Catalog smoke check",term,http.statusCode,data.count)
+            if let rows = (try? JSONDecoder().decode(JSONValue.self,from:data))?["results"]?.arrayValue {
+                let labels = rows.compactMap { row -> String? in
+                    guard let a = row["artistName"]?.stringValue, let t = row["trackName"]?.stringValue else { return nil }
+                    return a + " / " + t
+                }
+                print("Catalog check",term,http.statusCode,rows.count,labels.prefix(5),labels.filter { $0.lowercased().contains("santiz") && $0.lowercased().contains("rasta") }.prefix(4))
+            }
             return (data,http.statusCode)
         }
         guard case .track(let title,let artist,_) = result else {
+            for suffix in ["lookup?id=1821506881&country=TR","search?term=santiz+rastafari&country=US&entity=song&limit=10","search?term=santiz+rastafari&country=TR&entity=musicTrack&limit=10"] {
+                let url = URL(string:"https://itunes.apple.com/" + suffix)!
+                if let (data,_) = try? await URLSession.shared.data(for:URLRequest(url:url,timeoutInterval:6)),
+                   let rows = (try? JSONDecoder().decode(JSONValue.self,from:data))?["results"]?.arrayValue {
+                    print("Other metadata",suffix,rows.compactMap { row -> String? in
+                        guard let a = row["artistName"]?.stringValue, let t = row["trackName"]?.stringValue else { return nil }
+                        return a + " / " + t
+                    })
+                }
+            }
             throw XCTSkip("Live Apple catalog did not yield an exact track: \(result)")
         }
         XCTAssertEqual(artist.lowercased(),"santiz")
