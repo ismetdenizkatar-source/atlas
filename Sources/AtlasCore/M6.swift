@@ -221,3 +221,38 @@ public struct TemporaryMusicVolume {
     }
     public func restore(current: Int) -> Int? { current == lowered ? original : nil }
 }
+
+extension M6 {
+    /// Stop/resume phrases that should reach whatever is playing (here: the YouTube video).
+    public static func videoControl(_ input: String) -> String? {
+        var command = input
+        if case .command(let rest) = WakeWord.parse(input) { command = rest }
+        switch WakeWord.fold(command) {
+        case "durdur", "duraklat", "sustur", "dur", "şarkıyı durdur", "müziği durdur", "müziği kapat", "şarkıyı duraklat",
+             "videoyu durdur", "videoyu duraklat", "durdurur musun", "durdurabilir misin":
+            return "duraklat"
+        case "devam et", "devam", "devam ettir", "videoya devam et", "videoyu devam ettir", "müziği devam ettir", "şarkıya devam et":
+            return "devam"
+        default:
+            return nil
+        }
+    }
+
+    /// The user asked for Brave or YouTube in the last few turns, and did not switch to Apple Music now.
+    public static func prefersBrowserPlayback(_ userTexts: [String]) -> Bool {
+        guard let last = userTexts.last else { return false }
+        let now = WakeWord.fold(last)
+        if ["apple music", "apple müzik", "müzik uygulaması", "müzik uygulamasından"].contains(where: now.contains) { return false }
+        return userTexts.contains { text in
+            let q = WakeWord.fold(text)
+            return q.contains("brave") || q.contains("youtube") || q.contains("you tube")
+        }
+    }
+}
+
+/// Lets the conversation route stop/resume to a playing YouTube video.
+@MainActor
+public protocol MediaState: AnyObject {
+    var videoActive: Bool { get }
+}
+

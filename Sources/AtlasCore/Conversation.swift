@@ -152,6 +152,15 @@ public final class Conversation {
         }
         let recent = window.dropLast().suffix(4).contains { $0.role == .assistant && $0.text.contains("[İşlem: muzik →") }
         let requestText = window.last?.text ?? ""
+        let browserPreferred = M6.prefersBrowserPlayback(window.filter { $0.role == .user }.suffix(3).map(\.text))
+        // "Durdur" must reach what is actually playing: a YouTube video is not the Music app.
+        if executor is SessionContext, let media = executor as? MediaState, media.videoActive,
+           let action = M6.videoControl(requestText) {
+            try Task.checkCancellation()
+            let result = await executor.run("brave", input: ["islem": .string(action)])
+            onToolUse?("brave", result.text)
+            return (result.text, ["[İşlem: brave → Video denetimi]"])
+        }
         if let status = executor as? MusicAccessStatus,
            let reply = M6.accessibilityReply(requestText, recentMusic:recent, trusted:status.accessibilityTrusted) {
             return (reply,[])
@@ -190,6 +199,12 @@ public final class Conversation {
         if let artist, Date().timeIntervalSince(artist.date) < 20,
            !M6.wantsVideo(requestText), !requestText.contains("'"), !requestText.contains("’") {
             song = M6.continuedSong(artist: artist.name, reply: song ?? requestText) ?? song
+        }
+        if executor is SessionContext, let query = song, browserPreferred {
+            try Task.checkCancellation()
+            let result = await executor.run("brave", input: ["islem": "oynat", "deger": .string(query)])
+            onToolUse?("brave", result.text)
+            return (result.text, ["[İşlem: brave → YouTube'da çalındı: \(query)]"])
         }
         if executor is SessionContext, let query = song {
             try Task.checkCancellation()
@@ -269,7 +284,14 @@ public final class Conversation {
                     forceNoTools = true
                 } else {
                     calls += 1
-                    if executor is SessionContext, !external, !M6.wantsVideo(requestText),
+                    if executor is SessionContext, browserPreferred, use.name == "muzik",
+                       use.input["islem"]?.stringValue == "cal", let query = use.input["sorgu"]?.stringValue, !query.isEmpty {
+                        let result = await executor.run("brave", input: ["islem": "oynat", "deger": .string(query)])
+                        try Task.checkCancellation()
+                        onToolUse?("brave", result.text)
+                        return (result.text, ["[İşlem: brave → YouTube'da çalındı: \(query)]"])
+                    }
+                    if executor is SessionContext, !external, !M6.wantsVideo(requestText), !browserPreferred,
                        use.name == "brave", ["oynat","youtube"].contains(use.input["islem"]?.stringValue ?? ""),
                        let query = use.input["deger"]?.stringValue, !query.isEmpty,
                        M6.singlePlayback(requestText) || recent || requestText.contains("şarkı") {

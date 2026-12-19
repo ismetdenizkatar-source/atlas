@@ -129,6 +129,7 @@ final class WhisperListener: Listener {
     private var utterance: [Float] = []
     private var collecting = false
     private var continuation: CheckedContinuation<[Float]?, Never>?
+    private var injected: String?
     private var timeoutTimer: Timer?
     private var preview = WakePreview()
     private var previewTask: Task<String?, Never>?
@@ -161,6 +162,11 @@ final class WhisperListener: Listener {
             previewEnabled = !interrupted && waitingForWake
             guard remaining > 0, let audio = await capture(timeout: remaining),
                   current == generation, !Task.isCancelled else { return nil }
+            if let text = injected {
+                injected = nil
+                cancelPreview()
+                return text
+            }
             onTranscribing?()
             let decoded: String?
             // An unchanged preview can finish during or after capture.
@@ -210,7 +216,15 @@ final class WhisperListener: Listener {
         return nil
     }
 
+    /// ⌥Space while waiting for "Atlas": behave exactly as if the wake word had been heard.
+    func inject(_ text: String) {
+        guard continuation != nil else { return }
+        injected = text
+        finish([])
+    }
+
     func stop() {
+        injected = nil
         generation += 1
         confirmedHandoff = false
         suppressTailUntil = 0

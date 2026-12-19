@@ -3,12 +3,14 @@ import ApplicationServices
 import AtlasCore
 
 @MainActor
-final class MacToolExecutor: ToolExecutor, SessionContext, MusicAccessStatus {
+final class MacToolExecutor: ToolExecutor, SessionContext, MusicAccessStatus, MediaState {
     var accessibilityTrusted: Bool { AXIsProcessTrusted() }
     var onPlayback: ((Bool) -> Void)?
     private var applePlaying = false
     private var videoPlaying = false
     private var temporaryVolume: TemporaryMusicVolume?
+    private var temporarySystemVolume: TemporaryMusicVolume?
+    var videoActive: Bool { videoPlaying && !applePlaying }
     private var volumeTimeout: Task<Void, Never>?
     var onTimerFinished: ((String) -> Void)?
     let memory = Preferences(.standard)
@@ -111,6 +113,9 @@ final class MacToolExecutor: ToolExecutor, SessionContext, MusicAccessStatus {
     }
 
     func duckMusic(_ lower: Bool) {
+        // A YouTube video in Brave has no volume Apple Event; lower the Mac's output for a moment instead.
+        if lower, videoActive, temporarySystemVolume == nil { duckSystem(true); return }
+        if !lower, temporarySystemVolume != nil { duckSystem(false) }
         if !lower && temporaryVolume == nil { return }
         let running = !NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.Music").isEmpty
         if !lower {
@@ -130,6 +135,26 @@ final class MacToolExecutor: ToolExecutor, SessionContext, MusicAccessStatus {
         let reduce = "tell application \"Music\"\nif sound volume is not \(value) then return \"\"\nset sound volume to \(saved.lowered)\nreturn \"OK\"\nend tell"
         guard case .success("OK") = appleScript(reduce,app:"Müzik") else { return }
         temporaryVolume = saved
+        volumeTimeout = Task { [weak self] in
+            do { try await Task.sleep(nanoseconds: 12_000_000_000) } catch { return }
+            self?.duckMusic(false)
+        }
+    }
+
+    private func duckSystem(_ lower: Bool) {
+        if !lower {
+            volumeTimeout?.cancel()
+            volumeTimeout = nil
+            guard let saved = temporarySystemVolume else { return }
+            temporarySystemVolume = nil
+            // Preserve a manual change made while ATLAS was listening.
+            _ = appleScript("if output volume of (get volume settings) is \(saved.lowered) then set volume output volume \(saved.original)", app: "Ses")
+            return
+        }
+        guard case .success(let raw) = appleScript("return output volume of (get volume settings) as text", app: "Ses"),
+              let value = Int(raw), let saved = TemporaryMusicVolume(original: value),
+              case .success = appleScript("set volume output volume \(saved.lowered)", app: "Ses") else { return }
+        temporarySystemVolume = saved
         volumeTimeout = Task { [weak self] in
             do { try await Task.sleep(nanoseconds: 12_000_000_000) } catch { return }
             self?.duckMusic(false)
@@ -794,7 +819,10 @@ extension MacToolExecutor {
                 target = "İlk YouTube sonucunu oynat"
             }
             else { target = action == "duraklat" ? "Videoyu duraklat" : "Videoyu başlat" }
-            guard approve(target,active) else { return denied() }
+            // Pausing or resuming the video already on screen is like the Music app's pause: no dialog.
+            var quickControl = false
+            if case .video = page, action != "oynat" { quickControl = true }
+            guard quickControl || approve(target,active) else { return denied() }
             return await youtubePlayback(active, pause: action == "duraklat")
         }
         guard approve("Brave • "+action,active+"\n"+value+"\nOkuma ve listelemede içerik Claude’a gönderilir.") else { return denied() }
