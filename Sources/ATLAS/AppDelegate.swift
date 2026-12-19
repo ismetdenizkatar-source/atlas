@@ -32,6 +32,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             self.voice.whisper.shutdown()
             if self.settings.listenOnLaunch { self.voice.autoStart() }
         }
+        voice.lowerMusic = { [weak self] lower in self?.tools.duckMusic(lower) }
+        tools.onPlayback = { [weak self] playing in self?.voice.musicPlaying = playing }
+        DistributedNotificationCenter.default().addObserver(self, selector: #selector(musicChanged(_:)),
+            name: Notification.Name("com.apple.Music.playerInfo"), object: nil)
         voice.onStateChange = { [weak self] in
             self?.listeningItem?.state = (self?.voice.listeningMode ?? false) ? .on : .off
         }
@@ -51,6 +55,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         rebuildConversation()
         if settings.hasKey { openChat() } else { openSettings() }
         if settings.listenOnLaunch { voice.autoStart() }
+    }
+
+    @objc private func musicChanged(_ notification: Notification) {
+        guard let state = notification.userInfo?["Player State"] as? String,
+              ["Playing","Paused","Stopped"].contains(state) else { return }
+        tools.musicStateChanged(state == "Playing")
     }
 
     private func rebuildConversation() {

@@ -34,6 +34,7 @@ public final class VoiceLoop {
     private let respond: (String) async throws -> String
     private let onEvent: (VoiceEvent) -> Void
     private let now: () -> Date
+    public var mediaPlaying: () -> Bool = { false }
     private var cancelled = false
     public private(set) var isRunning = false
 
@@ -121,6 +122,7 @@ public final class VoiceLoop {
                 continue
             }
             if utterance == "[ses belirsiz]" {
+                if mediaPlaying() { break }
                 await say("Net duyamadım, tekrar eder misin?")
                 continue
             }
@@ -135,8 +137,11 @@ public final class VoiceLoop {
                 if cancelled { break }
                 onEvent(.replied(reply))
                 await say(SpeechText.spokenReply(reply, request: utterance))
+                // Song lyrics must not be accepted as an open-ended follow-up.
+                if mediaPlaying() { break }
             } catch is CancellationError {
                 if !cancelled { onEvent(.info("İşlem durduruldu.")) }
+                if mediaPlaying() { break }
                 continue
             } catch {
                 if cancelled { break }

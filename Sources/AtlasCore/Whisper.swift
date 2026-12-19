@@ -29,6 +29,10 @@ public enum TranscriptFilter {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard trimmed.unicodeScalars.contains(where: { CharacterSet.letters.contains($0) }) else { return nil }
         let folded = trimmed.lowercased(with: Locale(identifier: "tr_TR"))
+        var candidate = trimmed
+        if case .command(let rest) = WakeWord.parse(trimmed) { candidate = rest }
+        let shortPhrase = WakeWord.fold(candidate).replacingOccurrences(of: "ıngilizce", with: "ingilizce")
+        if ["ingilizce karışık", "türkçe ve ingilizce karışık"].contains(shortPhrase) { return nil }
         if hallucinations.contains(where: { folded.contains($0) }) { return nil }
         // Repetition is a decoder failure, not a command. Never salvage a command
         // prefix from a suspect transcript. Keep short emphatic repetitions.
@@ -57,6 +61,8 @@ public struct VoiceActivity {
     private var onset: Double = 0
     private var silence: Double = 0
     private var spoken: Double = 0
+    private var musicAge: Double = 0
+    private var musicFloor: Float = 0
 
     let startAfter: Double = 0.08
     let endAfterSilence: Double = 0.55
@@ -66,7 +72,36 @@ public struct VoiceActivity {
 
     var threshold: Float { max(0.0035, noiseFloor * 2.6) }
 
-    public mutating func feed(rms: Float, duration: Double) -> Event {
+    public mutating func feed(rms: Float, duration: Double, music: Bool = false) -> Event {
+        if music {
+            // Track the background while waiting for the call, then freeze
+            // that estimate so a return to the song counts as end of speech.
+            if !inSpeech {
+                musicAge += duration
+                if musicAge <= 0.24 {
+                    musicFloor += (rms - musicFloor) * 0.28
+                    return .none
+                }
+                if rms > max(0.005, musicFloor * 1.9) {
+                    onset += duration
+                } else {
+                    onset = max(0, onset - duration * 0.65)
+                    musicFloor += (rms - musicFloor) * 0.065
+                }
+                guard onset >= 0.095 else { return .none }
+                resumeSpeech()
+                return .started
+            }
+            spoken += duration
+            silence = rms > max(0.003, musicFloor * 1.32) ? 0 : silence + duration
+            if silence >= 0.42 || spoken >= 4.5 {
+                inSpeech = false
+                return .ended
+            }
+            return .none
+        }
+        musicAge = 0
+        musicFloor = 0
         if !inSpeech {
             if rms > threshold {
                 onset += duration

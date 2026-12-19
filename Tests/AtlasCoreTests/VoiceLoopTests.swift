@@ -226,3 +226,37 @@ extension VoiceLoopTests {
         }
     }
 }
+
+extension VoiceLoopTests {
+    func testSongPlaybackRequiresNewWakeAndIgnoresLyrics() async {
+        let first = Date()
+        var now = 0
+        let mic = FakeListener(["Atlas, Adele Lovesong çal", "İngilizce karışık.", "Come on.", "Şarkı.", "Atlas, durdur", nil])
+        var playing = false
+        let speaker = FakeSpeaker()
+        let loop = makeLoop(mic, speaker, reply: { text in
+            playing = text != "durdur"
+            return playing ? "Çalıyor: Lovesong — Adele" : "Duraklatıldı."
+        }, now: {
+            now += 1
+            return first.addingTimeInterval(Double(now))
+        })
+        loop.mediaPlaying = { playing }
+        await loop.runListeningMode(until: first.addingTimeInterval(11))
+        XCTAssertEqual(asked, ["Adele Lovesong çal","durdur"])
+        XCTAssertEqual(speaker.spoken, ["Çalıyor: Lovesong — Adele","Duraklatıldı."])
+        XCTAssertEqual(mic.timeouts, [55,55,55,55,55,8])
+    }
+
+    func testWakeOpensOneCommandDuringMusic() async {
+        let start = Date()
+        var n = 0
+        let loop = makeLoop(FakeListener(["Atlas", "saat kaç", "müzik sözü"]), FakeSpeaker(), now: {
+            n += 1
+            return start.addingTimeInterval(Double(n))
+        })
+        loop.mediaPlaying = { true }
+        await loop.runListeningMode(until: start.addingTimeInterval(5))
+        XCTAssertEqual(asked, ["saat kaç"])
+    }
+}

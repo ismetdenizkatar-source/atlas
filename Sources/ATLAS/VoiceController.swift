@@ -13,6 +13,10 @@ final class VoiceController {
 
     let speaker: PiperSpeaker
     let whisper: WhisperServer
+    var musicPlaying = false {
+        didSet { whisperListener.musicWakeMode = waitingForWake && musicPlaying }
+    }
+    var lowerMusic: ((Bool) -> Void)?
     var onStateChange: (() -> Void)?
     private(set) var listeningMode = false
 
@@ -57,10 +61,17 @@ final class VoiceController {
         whisperListener.onLevel = { [weak chat] level in chat?.orb.microphone = level }
         chat.orb.output = { [weak speaker] in speaker?.level ?? 0 }
         whisperListener.playbackSnapshot = { [weak speaker] in speaker?.playbackSnapshot ?? (nil, 0) }
-        speaker.onSpeech = { [weak whisperListener] text in whisperListener?.playback = text }
+        speaker.onSpeech = { [weak self] text in
+            guard let self else { return }
+            self.whisperListener.playback = text
+            if self.musicPlaying && (text == VoiceLoop.efendim || text.hasPrefix("Çalıyor: ")) {
+                self.whisperListener.interrupt = nil
+            }
+        }
         speaker.onFallback = { [weak chat] message in chat?.append("BİLGİ", message) }
         appleListener.onPartial = { [weak chat] text in chat?.setStatus("Dinliyorum: \(text)") }
         whisperListener.onRejected = { [weak self] in
+            if self?.whisperListener.musicWakeMode == true { self?.showInputState(); return }
             self?.chat.setStatus(self?.waitingForWake == true ? "Dinliyorum · Net anlaşılmadı, “Atlas” de" : "Dinliyorum…")
         }
         whisperListener.onTranscribing = { [weak chat] in chat?.setStatus("Anlıyorum…") }
@@ -92,6 +103,7 @@ final class VoiceController {
             case .receiving: break
             }
         }
+        if waitingForWake && musicPlaying { chat.setStatus("Dinliyorum · Müzik açık, “Atlas” de"); return }
         chat.setStatus(waitingForWake ? "Dinliyorum · “Atlas” de" : "Dinliyorum…")
     }
 
@@ -143,6 +155,7 @@ final class VoiceController {
 
     func stopAll() {
         sessionID += 1
+        lowerMusic?(false)
         conversation()?.cancelPending()
         whisperListener.interrupt = nil
         speaking = false
@@ -212,6 +225,7 @@ final class VoiceController {
                 return try await conversation.send(text, spoken: true, voiceStatus: self?.diagnostic)
             },
             onEvent: { [weak self] event in self?.handle(event) })
+        loop.mediaPlaying = { [weak self] in self?.musicPlaying ?? false }
         self.loop = loop
         return loop
     }
@@ -222,24 +236,30 @@ final class VoiceController {
         switch event {
 
         case .waitingForWake:
+            lowerMusic?(false)
             waitingForWake = true
+            whisperListener.musicWakeMode = musicPlaying
             showInputState()
         case .awakened:
             waitingForWake = false
+            whisperListener.musicWakeMode = false
+            if musicPlaying { lowerMusic?(true) }
             chat.append("SEN · SES", "Atlas")
             chat.append("ATLAS", VoiceLoop.efendim)
         case .listening:
             waitingForWake = false
+            whisperListener.musicWakeMode = false
+            if musicPlaying { lowerMusic?(true) }
             showInputState()
         case .heard(let text):
+            lowerMusic?(false)
             waitingForWake = false
+            whisperListener.musicWakeMode = false
             chat.append("SEN · SES", text)
         case .thinking:
             chat.setStatus("Düşünüyorum…")
-            if listener === whisperListener {
-                whisperListener.playback = ""
-                whisperListener.interrupt = { [weak self] in self?.conversation()?.cancelPending() }
-            }
+            // Ambient sound alone must not abort an in-flight tool or network request.
+            whisperListener.playback = ""
         case .replied(let reply): chat.append("ATLAS", reply)
         case .speaking:
             speaking = true
@@ -251,7 +271,9 @@ final class VoiceController {
             }
             chat.setStatus("Konuşuyorum…")
         case .info(let message): chat.append("BİLGİ", message)
-        case .ended: chat.setStatus(listeningMode ? "Dinleme modu: \"Atlas\" de" : "Hazır")
+        case .ended:
+            lowerMusic?(false)
+            chat.setStatus(listeningMode ? "Dinleme modu: \"Atlas\" de" : "Hazır")
         }
     }
 }

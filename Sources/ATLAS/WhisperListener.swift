@@ -81,6 +81,7 @@ final class WhisperListener: Listener {
     var onMicrophone: ((MicrophoneHealth.State) -> Void)?
     var onDecodeFailure: (() -> Void)?
     var onInputRetry: ((String) -> Void)?
+    var musicWakeMode = false
     var onSpeech: (() -> Void)?
     var onRejected: (() -> Void)?
     var onTranscribing: (() -> Void)?
@@ -125,6 +126,7 @@ final class WhisperListener: Listener {
         while current == generation && !Task.isCancelled {
             let remaining = timeout - Date().timeIntervalSince(started)
             let interrupted = interruption.pending
+            let musicOnly = musicWakeMode
             guard remaining > 0, let audio = await capture(timeout: remaining) else { return nil }
             onTranscribing?()
             let wav = WAVEncoder.pcm16(samples: audio, sampleRate: Int(Self.sampleRate))
@@ -138,6 +140,13 @@ final class WhisperListener: Listener {
             }
             guard current == generation else { return nil }
             if let decoded {
+                if musicOnly || musicWakeMode {
+                    guard decoded != "[ses belirsiz]", WakeWord.parse(decoded) != .none else {
+                        onRejected?()
+                        continue
+                    }
+                    return decoded
+                }
                 if !interrupted { return decoded }
                 if decoded != "[ses belirsiz]" && !SpeechInterruption.discard(decoded, playback: playback) {
                     if case .command(let command) = WakeWord.parse(decoded) { return command }
@@ -334,7 +343,7 @@ final class WhisperListener: Listener {
     private func consume(_ frame: ArraySlice<Float>, rms: Float) {
         preRoll.append(contentsOf: frame)
         if preRoll.count > 4800 { preRoll.removeFirst(preRoll.count - 4800) }
-        switch activity.feed(rms: rms, duration: Double(frame.count) / Self.sampleRate) {
+        switch activity.feed(rms: rms, duration: Double(frame.count) / Self.sampleRate, music: musicWakeMode) {
         case .started:
             onSpeech?()
             collecting = true

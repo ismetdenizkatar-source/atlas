@@ -134,6 +134,13 @@ public final class Conversation {
             onToolUse?("muzik",result.text)
             return (result.text, ["[İşlem: muzik → \(result.text)]"])
         }
+        let requestText = window.last?.text ?? ""
+        if executor is SessionContext, let query = M6.directSong(requestText) {
+            try Task.checkCancellation()
+            let result = await executor.run("muzik",input:["islem":"cal","sorgu":.string(query)])
+            onToolUse?("muzik",result.text)
+            return (result.text, ["[İşlem: muzik → \(result.text)]"])
+        }
         var messages: [JSONValue] = window.map { ["role": .string($0.role.rawValue), "content": .string($0.text)] }
         var model: String?
         var includeExpert = true
@@ -204,6 +211,14 @@ public final class Conversation {
                     forceNoTools = true
                 } else {
                     calls += 1
+                    if executor is SessionContext, !external, !M6.wantsVideo(requestText),
+                       use.name == "brave", ["oynat","youtube"].contains(use.input["islem"]?.stringValue ?? ""),
+                       let query = use.input["deger"]?.stringValue, !query.isEmpty,
+                       M6.singlePlayback(requestText) || recent || requestText.contains("şarkı") {
+                        let result = await executor.run("muzik", input:["islem":"cal","sorgu":.string(query)])
+                        onToolUse?("muzik",result.text)
+                        return (result.text, ["[İşlem: muzik → \(result.text)]"])
+                    }
                     outcome = await executor.run(use.name, input: use.input)
                     if use.name == "ekran" || use.name == "brave" { external = true }
                     lastError = outcome.isError ? outcome.text : nil
@@ -211,6 +226,10 @@ public final class Conversation {
                     let log = ["brave","ekran","hafiza","kontrol"].contains(use.name) ? "Özel içerik saklanmadı" : String(outcome.text.prefix(1000))
                     actions.append("[İşlem: \(use.name) → \(outcome.isError ? "HATA: " : "")\(log)]")
                     outcomes.append(outcome.text)
+                    if use.name == "muzik", executor is SessionContext, use.input["sorgu"] != nil,
+                       turn.toolUses.count == 1, !M6.wantsVideo(requestText) {
+                        return (outcome.text, actions)
+                    }
                     // Do not ask for a second model completion just to read back a verified track.
                     if use.name == "muzik", executor is SessionContext, calls == 1,
                        turn.toolUses.count == 1, !outcome.isError, !external,
