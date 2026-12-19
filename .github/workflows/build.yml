@@ -2,7 +2,7 @@ name: build
 
 on:
   push:
-    paths-ignore: ["docs/**", "README.md"]
+    paths-ignore: ["docs/**", "README.md", "AGENTS.md", "CLAUDE.md", "M6.md"]
   workflow_dispatch:
 
 jobs:
@@ -23,10 +23,30 @@ jobs:
     runs-on: macos-latest
     permissions:
       contents: write
+    env:
+      SIGNING_P12: ${{ secrets.ATLAS_SIGNING_P12 }}
+      SIGNING_PASSWORD: ${{ secrets.ATLAS_SIGNING_PASSWORD }}
     steps:
       - uses: actions/checkout@v4
       - run: swift --version
       - run: swift test
+      - name: Import the stable signing certificate (if configured)
+        if: env.SIGNING_P12 != ''
+        run: |
+          KC="$RUNNER_TEMP/atlas-signing.keychain-db"
+          KCPW="$(uuidgen)"
+          security create-keychain -p "$KCPW" "$KC"
+          security set-keychain-settings -lut 21600 "$KC"
+          security unlock-keychain -p "$KCPW" "$KC"
+          echo "$SIGNING_P12" | base64 --decode > "$RUNNER_TEMP/atlas-signing.p12"
+          security import "$RUNNER_TEMP/atlas-signing.p12" -k "$KC" -P "$SIGNING_PASSWORD" -T /usr/bin/codesign
+          rm -f "$RUNNER_TEMP/atlas-signing.p12"
+          security set-key-partition-list -S apple-tool:,apple: -s -k "$KCPW" "$KC" >/dev/null
+          security list-keychains -d user -s "$KC" $(security list-keychains -d user | tr -d '"')
+          ID="$(security find-identity -p codesigning "$KC" | awk '/ATLAS BruPer Labs/ {print $2; exit}')"
+          test -n "$ID"
+          echo "ATLAS_SIGN_IDENTITY=$ID" >> "$GITHUB_ENV"
+          echo "Signing identity: $ID"
       - name: Stamp build number
         run: echo "BUILD=$((1000 + GITHUB_RUN_NUMBER))" >> "$GITHUB_ENV"
       - run: ATLAS_BUILD="$BUILD" scripts/build-app.sh

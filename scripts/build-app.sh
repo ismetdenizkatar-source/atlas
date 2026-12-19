@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Builds build/ATLAS.app (arm64, ad hoc signed) and build/ATLAS.zip. Run on macOS.
+# Builds build/ATLAS.app (arm64) and build/ATLAS.zip. Run on macOS.
+# Signs with $ATLAS_SIGN_IDENTITY when set (stable certificate, so macOS keeps Keychain access across updates); otherwise ad hoc.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -18,7 +19,8 @@ cp Resources/setup-voice.sh Resources/setup-listen.sh Resources/atlas_whisper.py
 chmod +x "$app/Contents/Resources/setup-listen.sh"
 chmod +x "$app/Contents/Resources/setup-voice.sh"
 
-codesign --force --sign - --identifier com.bruperlabs.atlas "$app"
+codesign --force --sign "${ATLAS_SIGN_IDENTITY:--}" --identifier com.bruperlabs.atlas "$app"
+codesign --display --requirements - "$app" 2>&1 | tail -1
 codesign --verify --strict --verbose=2 "$app"
 ditto -c -k --keepParent "$app" build/ATLAS.zip
 echo "Built $app"
