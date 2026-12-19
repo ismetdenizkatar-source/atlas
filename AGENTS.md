@@ -6,7 +6,7 @@ ATLAS, BruPer Labs'in Mac için Türkçe, sesli kişisel asistanıdır (Swift/Ap
 - İşe başlamadan `main`'i güncelle ve "Şu an kimde" bölümüne bak. Başkasının üzerinde çalıştığı dosyalara dokunma.
 - Her iş kendi dalında yapılır; `main`'e yalnızca PR ile girer. PR başlığı sürümü taşır (örnek: `ATLAS M6.10 • …`).
 - Davranış değişikliği önce testle başlar. `swift test` geçmeden ve CI (`core-tests` + `app`) yeşil olmadan birleştirme yok.
-- Mac'te derleme gerekiyorsa commit mesajına `[mac]` ekle. `main`'e giren her commit otomatik sürüm yayınlar; sürüm numarasını `Resources/Info.plist` ve `Sources/AtlasCore/AtlasInfo.swift` içinde birlikte artır.
+- Mac'te derleme gerekiyorsa commit mesajına `[mac]` ekle. Uygulama, GitHub gizli ayarlarındaki `ATLAS_SIGNING_P12`/`ATLAS_SIGNING_PASSWORD` sertifikasıyla imzalanır; imza adımını kaldırma, yoksa kullanıcıdan her güncellemede Anahtar Zinciri şifresi istenir. `main`'e giren her commit otomatik sürüm yayınlar; sürüm numarasını `Resources/Info.plist` ve `Sources/AtlasCore/AtlasInfo.swift` içinde birlikte artır.
 - PR açıklamasına devir notu yaz: ne değişti, nasıl doğrulandı, Mac'te elle denenmesi gerekenler, yarım kalanlar.
 - Kullanıcı Deniz'dir ve kod yazmaz; ona sonuçları sade Türkçe anlat, teknik ayrıntıyı PR'da bırak.
 
@@ -15,7 +15,7 @@ Dosya ya da alan üzerinde çalışmaya başlayınca buraya bir satır ekle, bit
 
 | Alan | Kimde | Not |
 |---|---|---|
-| `.github/workflows/build.yml`, `scripts/build-app.sh` (imza) | Claude | Sabit sertifikayla imzalama; güncellemede anahtar zinciri şifresi sorulmasın |
+| — | — | Şu an kimse çalışmıyor |
 
 ## Değişmez kurallar
 - Yan etkisi olan her işlem (tıklama, yazma, uygulama kapatma, sayfa açma/okuma, hafızaya yazma) kullanıcı onayıyla yapılır; onay pencerelerinde varsayılan düğme "Vazgeç"tir.
