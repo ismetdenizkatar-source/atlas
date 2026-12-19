@@ -72,6 +72,10 @@ public struct VoiceActivity {
 
     var threshold: Float { max(0.0035, noiseFloor * 2.6) }
 
+    public func wakeSilenceLevel(music: Bool) -> Float {
+        music ? max(0.003, musicFloor * 1.32) : threshold * 0.6
+    }
+
     public mutating func feed(rms: Float, duration: Double, music: Bool = false) -> Event {
         if music {
             // Track the background while waiting for the call, then freeze
@@ -142,7 +146,10 @@ public enum WAVEncoder {
         data.append(contentsOf: Array("fmt ".utf8)); append(UInt32(16)); append(UInt16(1)); append(UInt16(1))
         append(UInt32(sampleRate)); append(UInt32(sampleRate * 2)); append(UInt16(2)); append(UInt16(16))
         data.append(contentsOf: Array("data".utf8)); append(UInt32(bytes))
-        for sample in samples { append(Int16(max(-1, min(1, sample)) * 32767)) }
+        for sample in samples {
+            let finite = sample.isFinite ? sample : 0
+            append(Int16(max(-1, min(1, finite)) * 32767))
+        }
         return data
     }
 }
@@ -150,11 +157,12 @@ public enum WAVEncoder {
 public enum WhisperRequest {
     public static let port = 5592
 
-    public static func transcribe(wav: Data, port: Int) -> URLRequest {
+    public static func transcribe(wav: Data, port: Int, preview: Bool = false) -> URLRequest {
         var request = URLRequest(url: URL(string: "http://127.0.0.1:\(port)/transcribe")!)
         request.httpMethod = "POST"
         request.setValue("audio/wav", forHTTPHeaderField: "content-type")
-        request.timeoutInterval = 30
+        if preview { request.setValue("1",forHTTPHeaderField:"X-Atlas-Wake") }
+        request.timeoutInterval = preview ? 2 : 12
         request.httpBody = wav
         return request
     }

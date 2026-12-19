@@ -346,3 +346,79 @@ extension PlaybackInterruptionTests {
         XCTAssertNil(gate.verificationWindow)
     }
 }
+
+final class WakePreviewTests: XCTestCase {
+    private func preview(music: Bool = false) -> WakePreview {
+        var gate = WakePreview()
+        for _ in 0..<19 {
+            XCTAssertEqual(gate.feed(rms:0.08,duration:0.02,ambient:0.003,music:music),.wait)
+        }
+        var starts = 0
+        for _ in 0..<9 {
+            if gate.feed(rms:music ? 0.019 : 0.001,duration:0.02,ambient:0.003,music:music) == .decode { starts += 1 }
+        }
+        XCTAssertEqual(starts,1)
+        return gate
+    }
+
+    func testStandaloneWakeCanFinishWithoutWaitingForFullVAD() {
+        for music in [false,true] {
+            var gate = preview(music:music)
+            XCTAssertEqual(gate.decoded("Atlas!"),.wait)
+            var elapsed = 0.18
+            while elapsed < 0.4 {
+                let action = gate.feed(rms:music ? 0.019 : 0.001,duration:0.02,ambient:0.003,music:music)
+                elapsed += 0.02
+                if action == .accept { break }
+            }
+            XCTAssertGreaterThanOrEqual(elapsed,0.24)
+            XCTAssertLessThan(elapsed,0.30)
+        }
+    }
+
+    func testCommandContinuesBeforeOrAfterDecode() {
+        for early in [true,false] {
+            var gate = preview()
+            if early { XCTAssertEqual(gate.decoded("Atlas"),.wait) }
+            XCTAssertEqual(gate.feed(rms:0.06,duration:0.02,ambient:0.003,music:false),.wait)
+            XCTAssertEqual(gate.feed(rms:0.07,duration:0.02,ambient:0.003,music:false),.discard)
+            XCTAssertEqual(gate.decoded("Atlas"),.wait)
+            for _ in 0..<40 {
+                XCTAssertEqual(gate.feed(rms:0,duration:0.02,ambient:0.003,music:false),.wait)
+            }
+        }
+    }
+
+    func testNoiseEchoUncertaintyAndPartialCommandCannotTriggerEarlyWake() {
+        for heard in [nil,"Efendim?","İngilizce karışık konuşma.","Atlas, müzik","[ses belirsiz]","Atlaslı"] as [String?] {
+            var gate = preview()
+            XCTAssertEqual(gate.decoded(heard),.wait)
+            for _ in 0..<32 { XCTAssertEqual(gate.feed(rms:0,duration:0.02,ambient:0.003,music:false),.wait) }
+        }
+        var silent = WakePreview()
+        for _ in 0..<100 { XCTAssertEqual(silent.feed(rms:0,duration:0.02,ambient:0.003,music:false),.wait) }
+    }
+
+    func testDelayedConfirmationAndNewUtterancesDoNotShareState() {
+        for _ in 0..<100 {
+            var gate = preview()
+            for _ in 0..<9 { _ = gate.feed(rms:0,duration:0.02,ambient:0.003,music:false) }
+            XCTAssertEqual(gate.decoded("Atlas"),.accept)
+            gate = WakePreview()
+            XCTAssertEqual(gate.decoded("Atlas"),.wait)
+        }
+    }
+
+    func testWakeOnlyRequestAndTiming() {
+        let preview = WhisperRequest.transcribe(wav:Data(),port:5592,preview:true)
+        XCTAssertEqual(preview.value(forHTTPHeaderField:"X-Atlas-Wake"),"1")
+        XCTAssertEqual(preview.timeoutInterval,2)
+        XCTAssertNil(WhisperRequest.transcribe(wav:Data(),port:5592).value(forHTTPHeaderField:"X-Atlas-Wake"))
+        let time = WakeTiming(lastVoice:10,decoding:10.15,recognized:10.32)
+        XCTAssertEqual(time.label(started:10.34),"Ses sonu 150 · Tanıma 170 · Yanıt 20 ms")
+        XCTAssertNil(time.label(started:9))
+        XCTAssertNil(time.label(started:.nan))
+        let wav = WAVEncoder.pcm16(samples:[.nan,.infinity,-.infinity],sampleRate:16000)
+        XCTAssertEqual(Array(wav.suffix(6)),[0,0,0,0,0,0])
+    }
+}

@@ -26,7 +26,17 @@ final class VoiceController {
     private let conversation: () -> Conversation?
     private var speaking = false
     private var announced = false
-    private var waitingForWake = false
+    private var wakeLabel: String?
+    private let stageKey = "atlas.unfinishedVoiceStage"
+    private var voiceStage: String? {
+        get { UserDefaults.standard.string(forKey: stageKey) }
+        set {
+            if voiceStage != newValue { UserDefaults.standard.set(newValue,forKey:stageKey) }
+        }
+    }
+    private var waitingForWake = false {
+        didSet { whisperListener.waitingForWake = waitingForWake }
+    }
     private var preparing = false
     private var sessionID = 0
     private var loop: VoiceLoop?
@@ -41,6 +51,22 @@ final class VoiceController {
         whisperListener = WhisperListener(server: whisper)
         chat.stopMicrophone = { [weak self] in self?.stopAll() }
         chat.voiceStatus = { [weak self] in self?.diagnostic ?? "Dinleme durumu bilinmiyor." }
+        if let last = voiceStage, ["ses algılama","ses tanıma","yanıt hazırlığı","ses oynatma"].contains(last) {
+            chat.append("BİLGİ","Önceki ses işlemi tamamlanmadı. Son aşama “" + last + "”.")
+            voiceStage = nil
+        }
+        speaker.onGreetingStart = { [weak self] in
+            guard let self else { return }
+            let now = ProcessInfo.processInfo.systemUptime
+            self.voiceStage = "ses oynatma"
+            if self.listener === self.whisperListener, let timing = self.whisperListener.wakeTiming,
+               let label = timing.label(started:now) {
+                self.wakeLabel = label
+                if now - timing.lastVoice > 1.2 { self.chat.append("BİLGİ","Gecikme · " + label) }
+            }
+            // Do not put synchronous Music Apple events ahead of the greeting.
+            if self.musicPlaying { self.lowerMusic?(true) }
+        }
         whisperListener.onMicrophone = { [weak self] state in
             guard let self, self.listener === self.whisperListener else { return }
             if self.listeningMode, state == .receiving, !self.announced {
@@ -49,32 +75,41 @@ final class VoiceController {
             }
             if !self.speaking { self.showInputState() }
         }
-        whisperListener.onDecodeFailure = { [weak chat] in
-            chat?.setStatus("Ses alındı ama yerel Whisper yanıt vermedi. Tekrar seslen.")
+        whisperListener.onDecodeFailure = { [weak self] in
+            self?.voiceStage = nil
+            self?.chat.setStatus("Ses alındı ama yerel Whisper yanıt vermedi. Tekrar seslen.")
         }
         whisperListener.onInputRetry = { [weak self] reason in
             guard let self else { return }
             self.announced = false
             self.chat.append("BİLGİ", reason + " Otomatik olarak yeniden bağlanmayı deniyorum.")
         }
-        whisperListener.onSpeech = { [weak chat] in chat?.setStatus("Dinliyorum · Ses algılandı…") }
+        whisperListener.onSpeech = { [weak self] in
+            self?.voiceStage = "ses algılama"
+            self?.chat.setStatus("Dinliyorum · Ses algılandı…")
+        }
         whisperListener.onLevel = { [weak chat] level in chat?.orb.microphone = level }
         chat.orb.output = { [weak speaker] in speaker?.level ?? 0 }
         whisperListener.playbackSnapshot = { [weak speaker] in speaker?.playbackSnapshot ?? (nil, 0) }
         speaker.onSpeech = { [weak self] text in
             guard let self else { return }
             self.whisperListener.playback = text
-            if self.musicPlaying && (text == VoiceLoop.efendim || text.hasPrefix("Çalıyor: ")) {
+            if text == VoiceLoop.efendim { self.voiceStage = "yanıt hazırlığı" }
+            if text == VoiceLoop.efendim || (self.musicPlaying && text.hasPrefix("Çalıyor: ")) {
                 self.whisperListener.interrupt = nil
             }
         }
         speaker.onFallback = { [weak chat] message in chat?.append("BİLGİ", message) }
         appleListener.onPartial = { [weak chat] text in chat?.setStatus("Dinliyorum: \(text)") }
         whisperListener.onRejected = { [weak self] in
+            self?.voiceStage = nil
             if self?.whisperListener.musicWakeMode == true { self?.showInputState(); return }
             self?.chat.setStatus(self?.waitingForWake == true ? "Dinliyorum · Net anlaşılmadı, “Atlas” de" : "Dinliyorum…")
         }
-        whisperListener.onTranscribing = { [weak chat] in chat?.setStatus("Anlıyorum…") }
+        whisperListener.onTranscribing = { [weak self] in
+            self?.voiceStage = "ses tanıma"
+            self?.chat.setStatus("Anlıyorum…")
+        }
     }
 
     var isActive: Bool { loop?.isRunning ?? false }
@@ -102,6 +137,10 @@ final class VoiceController {
             case .silent: chat.setStatus("Mikrofon sessiz · Sistem Ayarları → Ses → Giriş"); return
             case .receiving: break
             }
+        }
+        if !waitingForWake, let label = wakeLabel {
+            chat.setStatus("Dinliyorum · " + label)
+            return
         }
         if waitingForWake && musicPlaying { chat.setStatus("Dinliyorum · Müzik açık, “Atlas” de"); return }
         chat.setStatus(waitingForWake ? "Dinliyorum · “Atlas” de" : "Dinliyorum…")
@@ -154,6 +193,8 @@ final class VoiceController {
     }
 
     func stopAll() {
+        voiceStage = nil
+        wakeLabel = nil
         sessionID += 1
         lowerMusic?(false)
         conversation()?.cancelPending()
@@ -197,6 +238,7 @@ final class VoiceController {
             }
             guard session == sessionID else { return nil }
             chat.setStatus("Dinleme hazırlanıyor…")
+            speaker.prepareGreeting()
             if await whisper.ensureRunning() {
                 chosen = whisperListener
             } else {
@@ -205,6 +247,7 @@ final class VoiceController {
         }
         guard session == sessionID else { return nil }
         if chosen === appleListener {
+            speaker.prepareGreeting()
             if let problem = await SpeechListener.requestPermissions() {
                 chat.append("BİLGİ", problem)
                 return nil
@@ -236,6 +279,8 @@ final class VoiceController {
         switch event {
 
         case .waitingForWake:
+            voiceStage = nil
+            wakeLabel = nil
             lowerMusic?(false)
             waitingForWake = true
             whisperListener.musicWakeMode = musicPlaying
@@ -243,15 +288,18 @@ final class VoiceController {
         case .awakened:
             waitingForWake = false
             whisperListener.musicWakeMode = false
-            if musicPlaying { lowerMusic?(true) }
+            voiceStage = "yanıt hazırlığı"
             chat.append("SEN · SES", "Atlas")
             chat.append("ATLAS", VoiceLoop.efendim)
         case .listening:
+            voiceStage = nil
             waitingForWake = false
             whisperListener.musicWakeMode = false
             if musicPlaying { lowerMusic?(true) }
             showInputState()
         case .heard(let text):
+            voiceStage = nil
+            wakeLabel = nil
             lowerMusic?(false)
             waitingForWake = false
             whisperListener.musicWakeMode = false
@@ -272,6 +320,8 @@ final class VoiceController {
             chat.setStatus("Konuşuyorum…")
         case .info(let message): chat.append("BİLGİ", message)
         case .ended:
+            voiceStage = nil
+            wakeLabel = nil
             lowerMusic?(false)
             chat.setStatus(listeningMode ? "Dinleme modu: \"Atlas\" de" : "Hazır")
         }

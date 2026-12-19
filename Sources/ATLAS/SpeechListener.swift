@@ -94,9 +94,10 @@ final class SpeechListener: Listener {
         onPartial?(text)
         silenceTimer?.invalidate()
         let current = generation
-        silenceTimer = Timer.scheduledTimer(withTimeInterval: Self.silence, repeats: false) { [weak self] _ in
+        let expected = text
+        silenceTimer = Timer.scheduledTimer(withTimeInterval: WakeWord.parse(text) == .wakeOnly ? 0.32 : Self.silence, repeats: false) { [weak self] _ in
             Task { @MainActor in
-                guard let self, self.generation == current else { return }
+                guard let self, self.generation == current, self.latest == expected else { return }
                 self.finish(self.latest)
             }
         }

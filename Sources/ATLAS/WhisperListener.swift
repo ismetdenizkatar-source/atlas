@@ -47,8 +47,8 @@ final class WhisperServer {
         return false
     }
 
-    func transcribe(_ wav: Data, checkingWake: Bool = false) async throws -> String? {
-        let result = try await session.data(for: WhisperRequest.transcribe(wav: wav, port: WhisperRequest.port))
+    func transcribe(_ wav: Data, checkingWake: Bool = false, preview: Bool = false) async throws -> String? {
+        let result = try await session.data(for: WhisperRequest.transcribe(wav: wav, port: WhisperRequest.port, preview: preview || checkingWake))
         guard (result.1 as? HTTPURLResponse)?.statusCode == 200, let raw = WhisperRequest.parse(result.0) else {
             throw URLError(.cannotParseResponse)
         }
@@ -85,6 +85,7 @@ final class WhisperListener: Listener {
     var onDecodeFailure: (() -> Void)?
     var onInputRetry: ((String) -> Void)?
     var musicWakeMode = false
+    var waitingForWake = false
     var onSpeech: (() -> Void)?
     var onRejected: (() -> Void)?
     var onTranscribing: (() -> Void)?
@@ -129,6 +130,20 @@ final class WhisperListener: Listener {
     private var collecting = false
     private var continuation: CheckedContinuation<[Float]?, Never>?
     private var timeoutTimer: Timer?
+    private var preview = WakePreview()
+    private var previewTask: Task<String?, Never>?
+    private var previewEnabled = false
+    private var probeID = 0
+    private var lastVoice: TimeInterval = 0
+    private var decodeStart: TimeInterval = 0
+    private var failures = 0
+    private(set) var wakeTiming: WakeTiming?
+
+    private func cancelPreview() {
+        probeID &+= 1
+        previewTask?.cancel()
+        previewTask = nil
+    }
 
     init(server: WhisperServer) {
         self.server = server
@@ -136,25 +151,48 @@ final class WhisperListener: Listener {
 
     func listen(timeout: TimeInterval) async -> String? {
         let current = generation
-        guard await server.ensureRunning(), current == generation else { return nil }
+        wakeTiming = nil
         let started = Date()
         while current == generation && !Task.isCancelled {
+            guard await server.ensureRunning(), current == generation, !Task.isCancelled else { return nil }
             let remaining = timeout - Date().timeIntervalSince(started)
             let interrupted = interruption.pending
             let musicOnly = musicWakeMode
-            guard remaining > 0, let audio = await capture(timeout: remaining) else { return nil }
+            previewEnabled = !interrupted && waitingForWake
+            guard remaining > 0, let audio = await capture(timeout: remaining),
+                  current == generation, !Task.isCancelled else { return nil }
             onTranscribing?()
-            let wav = WAVEncoder.pcm16(samples: audio, sampleRate: Int(Self.sampleRate))
             let decoded: String?
-            do {
-                decoded = try await server.transcribe(wav)
-            } catch {
-                guard current == generation else { return nil }
-                onDecodeFailure?()
-                continue
+            // An unchanged preview can finish during or after capture.
+            // Only a standalone wake may finish capture early. Mixed commands
+            // still use the original end-of-speech boundary.
+            let early = await previewTask?.value
+            cancelPreview()
+            guard current == generation, !Task.isCancelled else { return nil }
+            if let early, WakeWord.parse(early) == .wakeOnly {
+                decoded = early
+            } else {
+                decodeStart = ProcessInfo.processInfo.systemUptime
+                let wav = WAVEncoder.pcm16(samples: audio, sampleRate: Int(Self.sampleRate))
+                do {
+                    decoded = try await server.transcribe(wav)
+                } catch {
+                    guard current == generation, !Task.isCancelled else { return nil }
+                    failures += 1
+                    onDecodeFailure?()
+                    // Restart a dead local worker instead of repeating requests
+                    // to a closed port on each user utterance.
+                    if failures >= 2 { server.shutdown(); failures = 0 }
+                    continue
+                }
             }
-            guard current == generation else { return nil }
+            guard current == generation, !Task.isCancelled else { return nil }
+            failures = 0
             if let decoded {
+                if WakeWord.parse(decoded) == .wakeOnly {
+                    wakeTiming = WakeTiming(lastVoice:lastVoice,decoding:decodeStart,
+                                            recognized:ProcessInfo.processInfo.systemUptime)
+                }
                 if musicOnly || musicWakeMode {
                     guard decoded != "[ses belirsiz]", WakeWord.parse(decoded) != .none else {
                         onRejected?()
@@ -188,6 +226,8 @@ final class WhisperListener: Listener {
     }
 
     private func resetInput() {
+        cancelPreview()
+        preview = WakePreview()
         monitor?.invalidate()
         monitor = nil
         tapEpoch += 1
@@ -249,6 +289,10 @@ final class WhisperListener: Listener {
     private func capture(timeout: TimeInterval) async -> [Float]? {
         finish(nil)
         connectInput()
+        cancelPreview()
+        preview = WakePreview()
+        lastVoice = 0
+        decodeStart = 0
         captureID += 1
         let currentCapture = captureID
         let deadline = ProcessInfo.processInfo.systemUptime + timeout
@@ -280,10 +324,14 @@ final class WhisperListener: Listener {
             health = InputHeartbeat(now: ProcessInfo.processInfo.systemUptime)
             let heartbeat = health
             let format = input.outputFormat(forBus: 0)
-            guard format.channelCount > 0, format.sampleRate > 0 else { throw URLError(.cannotDecodeContentData) }
+            guard format.channelCount > 0, format.sampleRate.isFinite, (8000...384000).contains(format.sampleRate) else { throw URLError(.cannotDecodeContentData) }
             guard let converter = AVAudioConverter(from: format, to: target) else { throw URLError(.cannotDecodeContentData) }
             let target = self.target
-            input.installTap(onBus: 0, bufferSize: 512, format: format) { [weak self] buffer, _ in
+            // Keep the tap on the hardware format. A route change invalidates
+            // the converter; drop that buffer and let the heartbeat reconnect.
+            input.installTap(onBus: 0, bufferSize: 512, format: nil) { [weak self] buffer, _ in
+                guard buffer.frameLength > 0, buffer.frameLength <= 65536,
+                      buffer.format.isEqual(format) else { return }
                 let ratio = target.sampleRate / format.sampleRate
                 let capacity = AVAudioFrameCount(Double(buffer.frameLength) * ratio) + 32
                 guard let output = AVAudioPCMBuffer(pcmFormat: target, frameCapacity: capacity) else { return }
@@ -369,10 +417,29 @@ final class WhisperListener: Listener {
         }
     }
 
+    private func previewWake() {
+        let probe = probeID
+        let clip = utterance
+        decodeStart = ProcessInfo.processInfo.systemUptime
+        previewTask = Task { [weak self, server] in
+            guard !Task.isCancelled else { return nil }
+            let wav = WAVEncoder.pcm16(samples: clip, sampleRate: 16_000)
+            let text = try? await server.transcribe(wav,checkingWake:true,preview:true)
+            guard let self, self.probeID == probe, !Task.isCancelled else { return nil }
+            if self.preview.decoded(text) == .accept, self.collecting {
+                self.finish(self.utterance)
+            }
+            return text
+        }
+    }
+
     private func consume(_ frame: ArraySlice<Float>, rms: Float) {
         preRoll.append(contentsOf: frame)
         if preRoll.count > 4800 { preRoll.removeFirst(preRoll.count - 4800) }
-        switch activity.feed(rms: rms, duration: Double(frame.count) / Self.sampleRate, music: musicWakeMode) {
+        let duration = Double(frame.count) / Self.sampleRate
+        let quietLevel = activity.wakeSilenceLevel(music:musicWakeMode)
+        if rms >= quietLevel && previewTask == nil { lastVoice = ProcessInfo.processInfo.systemUptime }
+        switch activity.feed(rms: rms, duration: duration, music: musicWakeMode) {
         case .started:
             onSpeech?()
             collecting = true
@@ -380,10 +447,20 @@ final class WhisperListener: Listener {
         case .ended:
             if collecting {
                 utterance.append(contentsOf: frame)
+                if preview.quiet < 0.14 { cancelPreview() }
                 finish(utterance)
             }
         case .none:
             if collecting { utterance.append(contentsOf: frame) }
+        }
+        guard collecting, previewEnabled else { return }
+        switch preview.feed(rms:rms,duration:duration,ambient:quietLevel,music:musicWakeMode) {
+        case .decode: previewWake()
+        case .discard:
+            cancelPreview()
+            lastVoice = ProcessInfo.processInfo.systemUptime
+        case .accept: finish(utterance)
+        case .wait: break
         }
     }
 
