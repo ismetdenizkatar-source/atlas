@@ -3,7 +3,8 @@ import ApplicationServices
 import AtlasCore
 
 @MainActor
-final class MacToolExecutor: ToolExecutor, SessionContext {
+final class MacToolExecutor: ToolExecutor, SessionContext, MusicAccessStatus {
+    var accessibilityTrusted: Bool { AXIsProcessTrusted() }
     var onPlayback: ((Bool) -> Void)?
     private var applePlaying = false
     private var videoPlaying = false
@@ -542,46 +543,39 @@ extension MacToolExecutor {
     }
 
     private func playQuery(_ query: String, nowPlaying: String) async -> ToolOutcome {
-        guard let search = M6.musicSearch(query), await openMusic(search) else {
-            return .error("Müzik uygulamasında genel aramayı açamadım.")
-        }
-        try? await Task.sleep(nanoseconds: 180_000_000)
+        guard let search = M6.musicSearch(query) else { return .error("Arama metni geçersiz.") }
+        let openedApp = await openMusic(search)
         guard !Task.isCancelled, !cancelled else { return denied() }
-        let submitted = await submitMusicSearch(query)
-        let opened = ProcessInfo.processInfo.systemUptime
-        let searchStatus = submitted ? "Müzik’te arama metnini doğrulayıp gönderdim." :
-            (AXIsProcessTrusted() ? "Müzik’te arama alanını doğrulayamadım." : "Arama alanını denetlemek için ATLAS’a Erişilebilirlik izni gerekiyor.")
-        let result = await M6.resolveSong(query) { term in
-            var parts = URLComponents(string:"https://itunes.apple.com/search")!
-            parts.queryItems = ["term":term,"country":"TR","media":"music","entity":"song","limit":"50"].map {
-                URLQueryItem(name:$0.key,value:$0.value)
-            }
-            guard let url = parts.url,
-                  let (data,response) = try? await URLSession.shared.data(for:URLRequest(url:url,timeoutInterval:5)),
-                  let http = response as? HTTPURLResponse else { return nil }
-            return (data,http.statusCode)
+        // The network search does not depend on keyboard access to Music.
+        async let lookup = M6.appleCatalog(query)
+        var submitted = false
+        if openedApp && accessibilityTrusted {
+            try? await Task.sleep(nanoseconds: 180_000_000)
+            submitted = await submitMusicSearch(query)
         }
-        let remaining = 1.0 - (ProcessInfo.processInfo.systemUptime - opened)
-        if remaining > 0 { try? await Task.sleep(nanoseconds: UInt64(remaining * 1_000_000_000)) }
+        let opened = ProcessInfo.processInfo.systemUptime
+        let result = await lookup
         guard !Task.isCancelled, !cancelled else { return denied() }
         switch result {
         case .choices(let options):
-            let names = options.map { $0.artist + " – " + $0.title }
-            let question = names.count == 1 ? names[0] + " mı demek istedin?" :
-                "Hangisini çalayım? " + names.joined(separator:", ") + "?"
-            var reply = ToolOutcome.ok(question)
+            var reply = ToolOutcome.ok(SongOption.question(options))
             reply.songOptions = options
             return reply
         case .unknown:
-            return .error(searchStatus + " Katalog sonucu belirsiz.")
+            let detail = submitted ? "Müzik’te aramayı gönderdim." :
+                (openedApp ? "Müzik’te arama alanını doğrulayamadım." : "Müzik uygulamasını açamadım.")
+            return .error(detail + " Apple katalog sonucu belirsiz. YouTube’a geçmedim.")
         case .missing:
-            if visibleMusicMatch(query) {
+            if openedApp && accessibilityTrusted {
+                let remaining = 1.0 - (ProcessInfo.processInfo.systemUptime - opened)
+                if remaining > 0 { try? await Task.sleep(nanoseconds:UInt64(remaining * 1_000_000_000)) }
+            }
+            if openedApp && visibleMusicMatch(query) {
                 return .ok("Apple Music aramasında eşleşme görünüyor. Oynatmayı doğrulayamadım.")
             }
             guard !Task.isCancelled, !cancelled else { return denied() }
-            guard submitted else { return .error(searchStatus + " Apple aramasını doğrulayamadığım için YouTube’a geçmedim.") }
             let video = await browser(["islem":"oynat","deger":.string(query)], musicFallback:true)
-            let message = "Apple kataloğunda eşleşme bulamadım. " + video.text
+            let message = "Apple’ın katalog sorgusunda eşleşme bulamadım. " + video.text
             return ToolOutcome(text:message, isError:video.isError)
         case .track(let title, let artist, let native):
             guard await openMusic(native) else { return .error("Parçayı buldum ama Müzik’te açamadım.") }

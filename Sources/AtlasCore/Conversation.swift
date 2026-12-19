@@ -20,6 +20,7 @@ public final class Conversation {
     public nonisolated static let expertModel = "claude-sonnet-5-5"
     public nonisolated static let toolLimitMessage = "Bu istekte araç sınırına ulaşıldı."
 
+    private var lastFragment: (text: String, date: Date)?
     private var pendingSongs: (options: [SongOption], date: Date)?
     private var pendingArtist: (name: String, date: Date)?
     private var digest = ""
@@ -28,6 +29,7 @@ public final class Conversation {
     public func cancelPending() {
         pendingArtist = nil
         pendingSongs = nil
+        lastFragment = nil
         revision += 1
         pending?.cancel()
     }
@@ -78,6 +80,7 @@ public final class Conversation {
         if let diagnostic = Self.microphoneReply(text, spoken: spoken, status: voiceStatus) {
             pendingArtist = nil
             pendingSongs = nil
+            lastFragment = nil
             reply = diagnostic
         } else if let tools {
             let request = Task { try await self.runWithTools(window, system: system, maxTokens: maxTokens, executor: tools) }
@@ -95,6 +98,10 @@ public final class Conversation {
 
         // The tool calls themselves are not kept, so record what was done; otherwise ATLAS later "forgets" its own actions.
         guard revision == generation, !Task.isCancelled else { return "" }
+        if session != nil, actions.isEmpty || actions.last?.hasPrefix("[İşlem: muzik →") == true, pendingArtist == nil, pendingSongs == nil,
+           let fragment = M6.shortSongFragment(text) {
+            lastFragment = (fragment,Date())
+        }
         history.append(user)
         history.append(ChatMessage(role: .assistant, text: (actions + [reply]).joined(separator: "\n")))
         if history.count > Self.historyMessages {
@@ -127,10 +134,12 @@ public final class Conversation {
 
     /// The tool loop. Assistant blocks are sent back exactly as received; only the final text enters history.
     private func runWithTools(_ window: [ChatMessage], system: String, maxTokens: Int, executor: ToolExecutor) async throws -> (String, [String]) {
+        let previous = lastFragment
         let choices = pendingSongs
         let artist = pendingArtist
         pendingArtist = nil
         pendingSongs = nil
+        lastFragment = nil
         if executor is SessionContext, let name = M6.unfinishedArtist(window.last?.text ?? "") {
             pendingArtist = (name, Date())
             return ("Hangi şarkısını açayım?", [])
@@ -142,19 +151,41 @@ public final class Conversation {
             return (result.text, ["[İşlem: brave → Video denetimi]"])
         }
         let recent = window.dropLast().suffix(4).contains { $0.role == .assistant && $0.text.contains("[İşlem: muzik →") }
+        let requestText = window.last?.text ?? ""
+        if let status = executor as? MusicAccessStatus,
+           let reply = M6.accessibilityReply(requestText, recentMusic:recent, trusted:status.accessibilityTrusted) {
+            return (reply,[])
+        }
         if let command = M6.mediaCommand(window.last?.text ?? "", recent:recent), executor is SessionContext {
             try Task.checkCancellation()
             let result = await executor.run("muzik",input:["islem":.string(command)])
             onToolUse?("muzik",result.text)
             return (result.text, ["[İşlem: muzik → \(result.text)]"])
         }
-        let requestText = window.last?.text ?? ""
         var song = M6.directSong(requestText)
-        if let choices, Date().timeIntervalSince(choices.date) < 30 {
-            if ["hayır","iptal","vazgeç","hiçbiri","boş ver"].contains(WakeWord.fold(requestText)) {
+        if let choices, Date().timeIntervalSince(choices.date) < 120 {
+            if ["hayır","iptal","vazgeç","vazgeçtim","hiçbiri","boş ver"].contains(WakeWord.fold(requestText)) {
                 return ("Tamam, çalmıyorum.", [])
             }
-            song = SongOption.selected(requestText,from:choices.options) ?? song
+            if M6.requestsPreviousSong(requestText) {
+                if choices.options.count == 1 {
+                    song = choices.options[0].query
+                } else {
+                    pendingSongs = choices
+                    return (SongOption.question(choices.options),[])
+                }
+            } else {
+                song = SongOption.followUp(requestText,options:choices.options) ?? song
+            }
+        } else if let previous, Date().timeIntervalSince(previous.date) < 90, song == nil {
+            if let pair = M6.correctedPair(previous:previous.text,correction:requestText) {
+                pendingSongs = ([pair],Date())
+                return (SongOption.question([pair]),[])
+            }
+            let q = WakeWord.fold(requestText)
+            if M6.requestsPreviousSong(requestText), q.contains("şarkı") || q.contains("parça") {
+                song = previous.text
+            }
         }
         if let artist, Date().timeIntervalSince(artist.date) < 20,
            !M6.wantsVideo(requestText), !requestText.contains("'"), !requestText.contains("’") {
@@ -295,6 +326,7 @@ public final class Conversation {
         digest = ""
         pendingArtist = nil
         pendingSongs = nil
+        lastFragment = nil
         history.removeAll()
     }
 }
