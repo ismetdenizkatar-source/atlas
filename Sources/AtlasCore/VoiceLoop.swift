@@ -35,6 +35,11 @@ public final class VoiceLoop {
     private let onEvent: (VoiceEvent) -> Void
     private let now: () -> Date
     public var mediaPlaying: () -> Bool = { false }
+    /// When set, replies are spoken sentence by sentence while Claude is still writing.
+    public var respondStreaming: ((String, @escaping (StreamEvent) -> Void) async throws -> String)?
+    private var queue: [String] = []
+    private var queueTask: Task<Void, Never>?
+    private var speechInterrupted = false
     private var cancelled = false
     public private(set) var isRunning = false
 
@@ -94,8 +99,31 @@ public final class VoiceLoop {
 
     public func cancel() {
         cancelled = true
+        queue.removeAll()
         listener.stop()
         speaker.stop()
+    }
+
+    /// The user spoke over ATLAS: stop the current sentence and drop the rest of this answer.
+    public func interruptSpeech() {
+        speechInterrupted = true
+        queue.removeAll()
+        speaker.stop()
+    }
+
+    private func enqueue(_ text: String) {
+        queue.append(text)
+        guard queueTask == nil else { return }
+        onEvent(.speaking)
+        queueTask = Task { [weak self] in await self?.drainQueue() }
+    }
+
+    private func drainQueue() async {
+        while !queue.isEmpty, !cancelled, !speechInterrupted {
+            await speaker.speak(queue.removeFirst())
+        }
+        queue.removeAll()
+        queueTask = nil
     }
 
     private func conversation(_ firstCommand: String?) async {
@@ -133,6 +161,28 @@ public final class VoiceLoop {
             onEvent(.heard(utterance))
             onEvent(.thinking)
             do {
+                if let streaming = respondStreaming {
+                    speechInterrupted = false
+                    var speech = StreamedSpeech(request: utterance)
+                    let reply = try await streaming(utterance) { [weak self] event in
+                        guard let self, !self.cancelled, !self.speechInterrupted else { return }
+                        switch event {
+                        case .turnStarted: speech.turnStarted()
+                        case .sentence(let sentence):
+                            if let text = speech.accept(sentence) { self.enqueue(text) }
+                        }
+                    }
+                    if cancelled { break }
+                    onEvent(.replied(reply))
+                    let tail = speech.remainder(for: reply)
+                    if let running = queueTask {
+                        onEvent(.speaking) // re-arm interruption for the sentences still playing
+                        await running.value
+                    }
+                    if !speechInterrupted { await say(tail) }
+                    if mediaPlaying() { break }
+                    continue
+                }
                 let reply = try await respond(utterance)
                 if cancelled { break }
                 onEvent(.replied(reply))
@@ -140,10 +190,14 @@ public final class VoiceLoop {
                 // Song lyrics must not be accepted as an open-ended follow-up.
                 if mediaPlaying() { break }
             } catch is CancellationError {
+                queue.removeAll()
+                await queueTask?.value
                 if !cancelled { onEvent(.info("İşlem durduruldu.")) }
                 if mediaPlaying() { break }
                 continue
             } catch {
+                queue.removeAll()
+                await queueTask?.value
                 if cancelled { break }
                 let atlasError = (error as? AtlasError) ?? .unexpected(status: -1)
                 onEvent(.info(atlasError.turkishMessage))

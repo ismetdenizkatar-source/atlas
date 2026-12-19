@@ -36,7 +36,7 @@ public struct AssistantTurn: Equatable {
     public let outputTokens: Int
 }
 
-/// Claude Messages API client (no streaming yet).
+/// Claude Messages API client. Tool-use requests can stream their text as it is written.
 public final class ClaudeClient {
     static let base = URL(string: "https://api.anthropic.com/v1/")!
 
@@ -70,7 +70,8 @@ public final class ClaudeClient {
 
     /// Tool-use request with raw content blocks. `model` nil uses the client's default.
     public func complete(system: String, messages: [JSONValue], tools: [JSONValue], toolChoiceNone: Bool = false,
-                         model: String? = nil, maxTokens: Int) async throws -> AssistantTurn {
+                         model: String? = nil, maxTokens: Int,
+                         onText: (@MainActor (String) -> Void)? = nil) async throws -> AssistantTurn {
         var request = makeRequest(path: "messages", method: "POST")
         var body: [String: JSONValue] = [
             "model": .string(model ?? self.model),
@@ -82,11 +83,24 @@ public final class ClaudeClient {
             body["tools"] = .array(tools)
             if toolChoiceNone { body["tool_choice"] = ["type": "none"] }
         }
+        if let onText {
+            body["stream"] = .bool(true)
+            request.httpBody = try JSONEncoder().encode(JSONValue.object(body))
+            return try await stream(request, onText: onText)
+        }
         request.httpBody = try JSONEncoder().encode(JSONValue.object(body))
         let data = try await perform(request)
 
         guard let root = try? JSONDecoder().decode(JSONValue.self, from: data),
               let content = root["content"]?.arrayValue else { throw AtlasError.emptyReply }
+        return Self.assistantTurn(
+            content: content,
+            stopReason: root["stop_reason"]?.stringValue ?? "",
+            inputTokens: Int(root["usage"]?["input_tokens"]?.doubleValue ?? 0),
+            outputTokens: Int(root["usage"]?["output_tokens"]?.doubleValue ?? 0))
+    }
+
+    static func assistantTurn(content: [JSONValue], stopReason: String, inputTokens: Int, outputTokens: Int) -> AssistantTurn {
         let text = content.filter { $0["type"]?.stringValue == "text" }.compactMap { $0["text"]?.stringValue }.joined()
         let toolUses: [ToolUse] = content.compactMap { block in
             guard block["type"]?.stringValue == "tool_use",
@@ -94,11 +108,33 @@ public final class ClaudeClient {
                   let name = block["name"]?.stringValue else { return nil }
             return ToolUse(id: id, name: name, input: block["input"] ?? [:])
         }
-        return AssistantTurn(
-            content: content, text: text, toolUses: toolUses,
-            stopReason: root["stop_reason"]?.stringValue ?? "",
-            inputTokens: Int(root["usage"]?["input_tokens"]?.doubleValue ?? 0),
-            outputTokens: Int(root["usage"]?["output_tokens"]?.doubleValue ?? 0))
+        return AssistantTurn(content: content, text: text, toolUses: toolUses, stopReason: stopReason,
+                             inputTokens: inputTokens, outputTokens: outputTokens)
+    }
+
+    /// Server-sent events: text reaches `onText` as it is written; the full turn is rebuilt at the end.
+    private func stream(_ request: URLRequest, onText: @MainActor (String) -> Void) async throws -> AssistantTurn {
+        var accumulator = SSEAccumulator()
+        do {
+            let (response, lines) = try await transport.lines(request)
+            guard (200...299).contains(response.statusCode) else {
+                var body = ""
+                for try await line in lines { body += line + "\n" }
+                throw AtlasError.from(status: response.statusCode, body: Data(body.utf8))
+            }
+            for try await line in lines {
+                try Task.checkCancellation()
+                guard line.hasPrefix("data:") else { continue }
+                let payload = line.dropFirst(5).trimmingCharacters(in: .whitespaces)
+                guard let event = try? JSONDecoder().decode(JSONValue.self, from: Data(payload.utf8)) else { continue }
+                if let text = try accumulator.handle(event), !text.isEmpty { await onText(text) }
+            }
+        } catch let error as URLError {
+            throw AtlasError.from(urlError: error)
+        }
+        let turn = accumulator.turn()
+        guard !turn.content.isEmpty else { throw AtlasError.emptyReply }
+        return turn
     }
 
     /// Checks the key with a free model lookup (no tokens are spent).

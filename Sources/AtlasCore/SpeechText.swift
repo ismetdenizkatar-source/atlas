@@ -27,8 +27,7 @@ public enum SpeechText {
     /// Keep the original answer in chat. Only shorten the audio.
     public static func spokenReply(_ reply: String, request: String) -> String {
         let text = forSpeech(reply)
-        let query = WakeWord.fold(request)
-        if ["ayrıntılı", "detaylı", "uzun anlat", "uzunca", "uzun bir cümle", "tamamını oku", "sesli oku", "baştan sona", "tek tek anlat"].contains(where: { query.contains($0) }) { return text }
+        if wantsDetail(request) { return text }
         // Read the first sentence in full, even if it is longer than the
         // usual preview budget. Never cut the speaker off mid-sentence.
         var first: String?
@@ -43,6 +42,12 @@ public enum SpeechText {
         }
         if let first, text.count > 160 { return first }
         return text
+    }
+
+    /// The user asked for the whole answer out loud, not the short spoken preview.
+    public static func wantsDetail(_ request: String) -> Bool {
+        let query = WakeWord.fold(request)
+        return ["ayrıntılı", "detaylı", "uzun anlat", "uzunca", "uzun bir cümle", "tamamını oku", "sesli oku", "baştan sona", "tek tek anlat"].contains(where: { query.contains($0) })
     }
 
     public static func chunks(_ text: String, maxLength: Int = 220) -> [String] {

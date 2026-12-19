@@ -26,6 +26,7 @@ public final class Conversation {
     private var digest = ""
     private var revision = 0
     private var pending: Task<(String, [String]), Error>?
+    private var streamSink: ((StreamEvent) -> Void)?
     public func cancelPending() {
         pendingArtist = nil
         pendingSongs = nil
@@ -110,6 +111,16 @@ public final class Conversation {
             history.removeFirst(2)
         }
         return reply
+    }
+
+    /// A spoken request whose reply sentences reach `onEvent` while Claude is still writing.
+    /// Only sentences that the final safety check would leave unchanged are streamed.
+    public func sendStreaming(_ text: String, voiceStatus: String?,
+                              onEvent: @escaping (StreamEvent) -> Void) async throws -> String {
+        guard !isWaiting else { return "" }
+        streamSink = onEvent
+        defer { streamSink = nil }
+        return try await send(text, spoken: true, voiceStatus: voiceStatus)
     }
 
     static func microphoneReply(_ input: String, spoken: Bool, status: String?) -> String? {
@@ -230,10 +241,24 @@ public final class Conversation {
         for _ in 0..<Self.maxRequestsPerTurn {
             try Task.checkCancellation()
             guard generation == revision else { throw CancellationError() }
+            var onText: (@MainActor (String) -> Void)?
+            if let sink = streamSink {
+                sink(.turnStarted)
+                var splitter = SentenceSplitter()
+                var open = true
+                let done = actions.filter { $0.hasPrefix("[İşlem:") }
+                onText = { delta in
+                    for sentence in splitter.feed(delta) where open {
+                        guard generation == self.revision else { open = false; break }
+                        if M6.streamable(sentence, request: requestText, actions: done) { sink(.sentence(sentence)) }
+                        else { open = false }
+                    }
+                }
+            }
             let turn = try await client.complete(
                 system: system, messages: messages,
                 tools: ToolCatalog.definitions(timeZone: .current, includeExpert: includeExpert),
-                toolChoiceNone: forceNoTools, model: model, maxTokens: maxTokens)
+                toolChoiceNone: forceNoTools, model: model, maxTokens: maxTokens, onText: onText)
             try Task.checkCancellation()
             guard generation == revision else { throw CancellationError() }
             sources += M6.sources(turn.content).filter { !sources.contains($0) }
