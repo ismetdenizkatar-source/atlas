@@ -58,13 +58,13 @@ public struct VoiceActivity {
     private var silence: Double = 0
     private var spoken: Double = 0
 
-    let startAfter: Double = 0.1
+    let startAfter: Double = 0.08
     let endAfterSilence: Double = 0.55
     let maxUtterance: Double = 15
 
     public init() {}
 
-    var threshold: Float { max(0.015, noiseFloor * 3) }
+    var threshold: Float { max(0.0035, noiseFloor * 2.6) }
 
     public mutating func feed(rms: Float, duration: Double) -> Event {
         if !inSpeech {
@@ -79,7 +79,9 @@ public struct VoiceActivity {
                 }
             } else {
                 onset = 0
-                noiseFloor = noiseFloor * 0.98 + rms * 0.02
+                // Settle quickly in a quiet room without treating a single click as speech.
+                let weight: Float = rms < noiseFloor ? 0.24 : 0.025
+                noiseFloor += (rms - noiseFloor) * weight
             }
             return .none
         }
@@ -199,5 +201,28 @@ extension VoiceActivity {
         onset = 0
         silence = 0
         spoken = 0
+    }
+}
+
+
+/// Monotonic times only. No samples or transcripts are retained here.
+public struct MicrophoneHealth {
+    public enum State: Equatable { case waiting, receiving, silent, stalled }
+    private let started: TimeInterval
+    private var lastBuffer: TimeInterval?
+    private var lastSignal: TimeInterval?
+
+    public init(now: TimeInterval) { started = now }
+
+    public mutating func observe(rms: Float, now: TimeInterval) {
+        guard rms.isFinite else { return }
+        lastBuffer = now
+        if rms > 0.000001 { lastSignal = now }
+    }
+
+    public func state(at now: TimeInterval) -> State {
+        if now - (lastBuffer ?? started) >= 3 { return .stalled }
+        if now - (lastSignal ?? started) >= 4 { return .silent }
+        return lastSignal == nil ? .waiting : .receiving
     }
 }

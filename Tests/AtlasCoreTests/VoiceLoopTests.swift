@@ -98,6 +98,7 @@ final class VoiceLoopTests: XCTestCase {
         })
         await loop.runListeningMode(until: start.addingTimeInterval(600))
         XCTAssertEqual(asked, ["saat kaç"])
+        XCTAssertEqual(events.filter { $0 == .waitingForWake }.count, 2)
     }
 
     func testWakeOnlyAsksEfendim() async {
@@ -111,6 +112,7 @@ final class VoiceLoopTests: XCTestCase {
         await loop.runListeningMode(until: start.addingTimeInterval(600))
         XCTAssertEqual(speaker.spoken.first, "Efendim?")
         XCTAssertEqual(asked, ["nasılsın"])
+        XCTAssertTrue(events.contains(.awakened))
     }
 
     func testListeningModeStopsAtDeadline() async {

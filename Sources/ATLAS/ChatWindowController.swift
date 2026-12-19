@@ -7,6 +7,8 @@ final class ChatWindowController: NSWindowController {
     let orb = VoiceOrb()
     var conversation: Conversation?
     var onNeedSettings: (() -> Void)?
+    var voiceStatus: (() -> String)?
+    private var currentVoiceStatus = "Hazır"
     var onTalk: (() -> Void)?
 
     private let scroll = NSTextView.scrollableTextView()
@@ -95,6 +97,7 @@ final class ChatWindowController: NSWindowController {
     }
 
     func setStatus(_ text: String) {
+        currentVoiceStatus = text
         statusLabel.stringValue = text
         orb.update(text)
     }
@@ -136,7 +139,8 @@ final class ChatWindowController: NSWindowController {
     private func setWaiting(_ waiting: Bool) {
         input.isEnabled = !waiting
         sendButton.title = waiting ? "Durdur" : "Gönder"
-        setStatus(waiting ? "Düşünüyorum…" : "Hazır")
+        statusLabel.stringValue = waiting ? "Düşünüyorum…" : currentVoiceStatus
+        orb.update(statusLabel.stringValue)
         if !waiting { focusInput() }
     }
 
@@ -159,12 +163,12 @@ final class ChatWindowController: NSWindowController {
         case .ok(let text):
             input.stringValue = ""
             hideLink()
-            append("SEN", text)
+            append("SEN · YAZI", text)
             setWaiting(true)
             Task { @MainActor in
                 defer { self.setWaiting(false) }
                 do {
-                    let reply = try await conversation.send(text)
+                    let reply = try await conversation.send(text, voiceStatus: self.voiceStatus?())
                     if !reply.isEmpty { self.append("ATLAS", reply) }
                 } catch is CancellationError { self.append("BİLGİ","İşlem durduruldu.") } catch let error as AtlasError {
                     self.showInfo(error.turkishMessage, link: error.helpLink)

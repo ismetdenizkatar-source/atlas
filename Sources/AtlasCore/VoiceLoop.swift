@@ -15,7 +15,7 @@ public protocol Speaker: AnyObject {
 }
 
 public enum VoiceEvent: Equatable {
-    case listening, heard(String), thinking, replied(String), speaking, info(String), ended
+    case waitingForWake, awakened, listening, heard(String), thinking, replied(String), speaking, info(String), ended
 }
 
 /// The spoken conversation: listen → think → speak → listen for a follow-up, and the "Atlas" listening mode.
@@ -63,6 +63,7 @@ public final class VoiceLoop {
                 onEvent(.info(Self.listeningModeExpired))
                 break
             }
+            onEvent(.waitingForWake)
             let started = now()
             guard let heard = await listener.listen(timeout: Self.wakeListenTimeout) else {
                 // A listener that gives up instantly (no permission, no microphone) must not spin forever.
@@ -80,6 +81,7 @@ public final class VoiceLoop {
             case .command(let command):
                 await conversation(command)
             case .wakeOnly:
+                onEvent(.awakened)
                 await say(Self.efendim)
                 await conversation(nil)
             case .none:

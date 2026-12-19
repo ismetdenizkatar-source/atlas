@@ -123,3 +123,26 @@ final class PersonaToolsTests: XCTestCase {
         XCTAssertFalse(prompt.contains("uygulama açmak, müzik"))
     }
 }
+
+extension ConversationTests {
+    @MainActor
+    func testTypedHearingQuestionUsesLocalState() async throws {
+        let transport = FakeTransport()
+        let conversation = Conversation(client: ClaudeClient(apiKey: "k", transport: transport), userName: nil)
+        let state = "Mikrofondan veri gelmiyor."
+        let reply = try await conversation.send("Atlas beni duyuyor musun?", voiceStatus: state)
+        XCTAssertTrue(reply.contains("yazıyla"))
+        XCTAssertTrue(reply.contains(state))
+        let followUp = try await conversation.send("dinleme modun çalışmıyor sanırım", voiceStatus: state)
+        XCTAssertEqual(followUp, state)
+        XCTAssertTrue(transport.requests.isEmpty)
+    }
+
+    @MainActor
+    func testSpokenHearingQuestionUsesSource() async throws {
+        let conversation = Conversation(client: ClaudeClient(apiKey: "k", transport: FakeTransport()), userName: nil)
+        let reply = try await conversation.send("Beni duyuyor musun?", spoken: true, voiceStatus: "Mikrofon sinyali var.")
+        XCTAssertTrue(reply.contains("mikrofon üzerinden"))
+        XCTAssertFalse(reply.contains("yazıyla"))
+    }
+}

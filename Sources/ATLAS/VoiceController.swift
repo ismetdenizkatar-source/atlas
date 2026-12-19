@@ -21,6 +21,9 @@ final class VoiceController {
     private let chat: ChatWindowController
     private let conversation: () -> Conversation?
     private var speaking = false
+    private var announced = false
+    private var waitingForWake = false
+    private var preparing = false
     private var loop: VoiceLoop?
     private var listener: Listener?
 
@@ -31,16 +34,58 @@ final class VoiceController {
         speaker = PiperSpeaker(paths: paths, settings: settings)
         whisper = WhisperServer(paths: paths, settings: settings)
         whisperListener = WhisperListener(server: whisper)
+        chat.voiceStatus = { [weak self] in self?.diagnostic ?? "Dinleme durumu bilinmiyor." }
+        whisperListener.onMicrophone = { [weak self] state in
+            guard let self, self.listener === self.whisperListener else { return }
+            if self.listeningMode, state == .receiving, !self.announced {
+                self.announced = true
+                self.chat.append("BİLGİ", "Mikrofondan sinyal geliyor. Yerel Whisper hazır. “Atlas” diye seslenebilirsin.")
+            }
+            if !self.speaking { self.showInputState() }
+        }
+        whisperListener.onInputFailure = { [weak self] in
+            guard let self else { return }
+            self.chat.append("BİLGİ", "Mikrofon akışı başlatılamadı. Sistem Ayarları → Ses → Giriş bölümünde seçili mikrofonu kontrol edip dinlemeyi yeniden aç.")
+            self.stopAll()
+        }
+        whisperListener.onSpeech = { [weak chat] in chat?.setStatus("Dinliyorum · Ses algılandı…") }
         whisperListener.onLevel = { [weak chat] level in chat?.orb.microphone = level }
         chat.orb.output = { [weak speaker] in speaker?.level ?? 0 }
         speaker.onSpeech = { [weak whisperListener] text in whisperListener?.playback = text }
         speaker.onFallback = { [weak chat] message in chat?.append("BİLGİ", message) }
         appleListener.onPartial = { [weak chat] text in chat?.setStatus("Dinliyorum: \(text)") }
-        whisperListener.onRejected = { [weak chat] in chat?.setStatus("Dinliyorum…") }
+        whisperListener.onRejected = { [weak self] in
+            self?.chat.setStatus(self?.waitingForWake == true ? "Dinliyorum · Net anlaşılmadı, “Atlas” de" : "Dinliyorum…")
+        }
         whisperListener.onTranscribing = { [weak chat] in chat?.setStatus("Anlıyorum…") }
     }
 
     var isActive: Bool { loop?.isRunning ?? false }
+
+    private var diagnostic: String {
+        if preparing { return "Dinleme hazırlanıyor. Mikrofon henüz doğrulanmadı." }
+        guard isActive else { return "Dinleme modu kapalı." }
+        let mode = listeningMode ? "Dinleme modu açık." : "Tek seferlik dinleme açık."
+        guard listener === whisperListener else { return mode + " Apple Speech kullanılıyor. Mikrofon seviyesini doğrulayamıyorum." }
+        switch whisperListener.microphoneState {
+        case .waiting: return mode + " Whisper mikrofon sinyalini bekliyor."
+        case .receiving: return mode + " Yerel Whisper için mikrofon sinyali var. Bu, “Atlas” kelimesinin tanındığını göstermez."
+        case .stalled: return mode + " Mikrofondan veri gelmiyor."
+        case .silent: return mode + " Mikrofon yalnızca sessizlik gönderiyor. Ses ayarlarından giriş aygıtını kontrol et."
+        }
+    }
+
+    private func showInputState() {
+        if listener === whisperListener {
+            switch whisperListener.microphoneState {
+            case .waiting: chat.setStatus("Mikrofon sinyali bekleniyor…"); return
+            case .stalled: chat.setStatus("Mikrofon bağlantısı yenileniyor…"); return
+            case .silent: chat.setStatus("Mikrofon sessiz · Sistem Ayarları → Ses → Giriş"); return
+            case .receiving: break
+            }
+        }
+        chat.setStatus(waitingForWake ? "Dinliyorum · “Atlas” de" : "Dinliyorum…")
+    }
 
     /// ⌥Space and the mic button: start a conversation, or stop whatever is running.
     func toggleTalk() {
@@ -75,15 +120,13 @@ final class VoiceController {
         let local = listener === whisperListener
         listeningMode = true
         onStateChange?()
-        if local {
-            chat.append("BİLGİ", "Dinliyorum. \"Atlas\" diye seslenmen yeterli. (Whisper, Mac'in içinde; süre sınırı yok.)")
-        } else {
+        announced = false
+        if !local {
             let onDevice = appleListener.isOnDevice
             chat.append("BİLGİ", onDevice
                 ? "Dinleme modu açık. \"Atlas\" diye seslenmen yeterli."
                 : "Dinleme modu 10 dakika açık kalacak, çünkü konuşma tanıma Apple'ın sunucularında yapılıyor. Süresiz ve daha doğru dinleme için Ayarlar → Dinleme → Dinlemeyi Kur.")
         }
-        chat.setStatus("Dinleme modu: \"Atlas\" de")
         await loop.runListeningMode(until: local || appleListener.isOnDevice ? nil : Date().addingTimeInterval(600))
         listeningMode = false
         onStateChange?()
@@ -95,7 +138,6 @@ final class VoiceController {
         whisperListener.interrupt = nil
         speaking = false
         loop?.cancel()
-        listener?.stop()
         chat.setStatus("Hazır")
     }
 
@@ -116,6 +158,9 @@ final class VoiceController {
 
     /// Picks the listener, checks permissions and builds a fresh loop. nil when something is missing.
     private func prepare() async -> VoiceLoop? {
+        guard !preparing, !isActive else { return nil }
+        preparing = true
+        defer { preparing = false }
         guard conversation() != nil else {
             chat.append("BİLGİ", AtlasError.missingKey.turkishMessage)
             return nil
@@ -151,9 +196,7 @@ final class VoiceController {
             speaker: speaker,
             respond: { [weak self] text in
                 guard let conversation = self?.conversation() else { throw AtlasError.missingKey }
-                let engine = self?.listener === self?.whisperListener ? "Yerel Whisper" : "Apple Speech"
-                let mode = self?.listeningMode == true ? "açık" : "tek konuşma"
-                return try await conversation.send(text, spoken: true, voiceStatus: engine + ", dinleme modu " + mode)
+                return try await conversation.send(text, spoken: true, voiceStatus: self?.diagnostic)
             },
             onEvent: { [weak self] event in self?.handle(event) })
         self.loop = loop
@@ -165,8 +208,19 @@ final class VoiceController {
         speaking = false
         switch event {
 
-        case .listening: chat.setStatus("Dinliyorum…")
-        case .heard(let text): chat.append("SEN", text)
+        case .waitingForWake:
+            waitingForWake = true
+            showInputState()
+        case .awakened:
+            waitingForWake = false
+            chat.append("SEN · SES", "Atlas")
+            chat.append("ATLAS", VoiceLoop.efendim)
+        case .listening:
+            waitingForWake = false
+            showInputState()
+        case .heard(let text):
+            waitingForWake = false
+            chat.append("SEN · SES", text)
         case .thinking:
             chat.setStatus("Düşünüyorum…")
             if listener === whisperListener {

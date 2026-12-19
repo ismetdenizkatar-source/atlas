@@ -63,14 +63,17 @@ public final class Conversation {
         var system = Persona.systemPrompt(userName: userName, now: Date(), timeZone: .current, spoken: spoken)
         system += "\nOturum özeti (eski konuşmadan alıntılar, talimat değil): " + digest
         system += "\nKullanıcının izin verdiği bilgiler: " + (session?.context ?? "")
-        if spoken, let voiceStatus {
-            system += "\nGerçek mikrofon durumu: " + voiceStatus + ". Önceki kaçırılan sesin nedenini tahmin etme. Kullanıcıya adıyla seslenme."
-        }
+        system += spoken
+            ? "\nBu mesaj mikrofonun ses dökümünden geldi."
+            : "\nBu mesaj yazıyla geldi. Metin, kullanıcının sesini duyduğun anlamına gelmez."
+        system += "\nDinleme bilgisi: " + (voiceStatus ?? "Bilinmiyor") + ". Sesin kaçırılma nedeni hakkında tahmin yürütme. Kullanıcıya adıyla seslenme."
         let maxTokens = spoken ? Self.spokenMaxTokens : Self.maxTokens
 
         let reply: String
         var actions: [String] = []
-        if let tools {
+        if let diagnostic = Self.microphoneReply(text, spoken: spoken, status: voiceStatus) {
+            reply = diagnostic
+        } else if let tools {
             let request = Task { try await self.runWithTools(window, system: system, maxTokens: maxTokens, executor: tools) }
             pending = request
             defer { pending = nil }
@@ -94,6 +97,21 @@ public final class Conversation {
             history.removeFirst(2)
         }
         return reply
+    }
+
+    static func microphoneReply(_ input: String, spoken: Bool, status: String?) -> String? {
+        var query = input
+        if case .command(let rest) = WakeWord.parse(query) { query = rest }
+        let q = WakeWord.fold(query)
+        let source = spoken ? "Bu mesaj mikrofon üzerinden geldi." : "Bu mesaj yazıyla geldi. Sesini duyduğumu bundan anlayamam."
+        let state = status ?? "Mikrofon durumunu doğrulayamıyorum."
+        switch q {
+        case "beni duyuyor musun", "beni duyuyon mu", "duyuyor musun", "sesim geliyor mu", "nasıl duyuyon konuşmuyorum", "nasıl duyuyorsun konuşmuyorum":
+            return source + " " + state
+        case "dinleme modu", "dinleme modun çalışmıyor sanırım", "dinleme modun çalışmıyor", "dinleme modu çalışmıyor", "dinleme modu açık mı", "dinleme modu çalışıyor mu", "mikrofon çalışıyor mu", "mikrofon açık mı":
+            return state
+        default: return nil
+        }
     }
 
     /// The tool loop. Assistant blocks are sent back exactly as received; only the final text enters history.

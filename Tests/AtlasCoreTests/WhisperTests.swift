@@ -163,3 +163,39 @@ final class InterruptionTests: XCTestCase {
         XCTAssertFalse(M6.singlePlayback("Hurt çal ve sonra Brave aç."))
     }
 }
+
+final class MicrophoneRecoveryTests: XCTestCase {
+    func testStalledStreamAndReconnect() {
+        var health = MicrophoneHealth(now: 0)
+        XCTAssertEqual(health.state(at: 0), .waiting)
+        XCTAssertEqual(health.state(at: 3.1), .stalled)
+        health.observe(rms: 0.001, now: 3.2)
+        XCTAssertEqual(health.state(at: 3.3), .receiving)
+        XCTAssertEqual(health.state(at: 6.3), .stalled)
+        health.observe(rms: 0.005, now: 6.4)
+        XCTAssertEqual(health.state(at: 6.4), .receiving)
+    }
+
+    func testDigitalSilenceIsNotAReadyMicrophone() {
+        var health = MicrophoneHealth(now: 0)
+        for i in 0...5 { health.observe(rms: 0, now: Double(i)) }
+        XCTAssertEqual(health.state(at: 5), .silent)
+        health.observe(rms: 0.0002, now: 5.1)
+        XCTAssertEqual(health.state(at: 5.1), .receiving)
+    }
+
+    func testQuietShortCallAfterAmbientNoise() {
+        var activity = VoiceActivity()
+        for _ in 0..<25 { XCTAssertEqual(activity.feed(rms: 0.0008, duration: 0.02), .none) }
+        let frames = (0..<10).map { _ in activity.feed(rms: 0.006, duration: 0.02) }
+        XCTAssertEqual(frames.filter { $0 == .started }.count, 1)
+        XCTAssertEqual(activity.feed(rms: 0.0008, duration: 0.56), .ended)
+    }
+
+    func testClickAndQuietRoomDoNotActivate() {
+        var activity = VoiceActivity()
+        for i in 0..<150 {
+            XCTAssertEqual(activity.feed(rms: i == 70 ? 0.18 : 0.0008, duration: 0.02), .none)
+        }
+    }
+}
