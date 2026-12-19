@@ -41,6 +41,11 @@ public enum M6 {
         return links
     }
 
+    /// A sentence may be said before the reply is finished only if the final check would keep it as is.
+    public static func streamable(_ sentence: String, request: String, actions: [String]) -> Bool {
+        checked(sentence, request: request, actions: actions, links: []) == sentence
+    }
+
     public static func checked(_ reply: String, request: String, actions: [String], links: [String]) -> String {
         let q = WakeWord.fold(request)
         let s = WakeWord.fold(reply)

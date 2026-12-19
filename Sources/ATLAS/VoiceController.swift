@@ -148,7 +148,10 @@ final class VoiceController {
 
     /// ⌥Space and the mic button: start a conversation, or stop whatever is running.
     func toggleTalk() {
-        if speaking { speaker.stop(); return }
+        if speaking {
+            if let loop { loop.interruptSpeech() } else { speaker.stop() }
+            return
+        }
         if isActive {
             // In listening mode the shortcut means "Atlas", not "stop listening" (that is in the menu).
             if listeningMode, listener === whisperListener {
@@ -275,6 +278,10 @@ final class VoiceController {
                 return try await conversation.send(text, spoken: true, voiceStatus: self?.diagnostic)
             },
             onEvent: { [weak self] event in self?.handle(event) })
+        loop.respondStreaming = { [weak self] text, sink in
+            guard let conversation = self?.conversation() else { throw AtlasError.missingKey }
+            return try await conversation.sendStreaming(text, voiceStatus: self?.diagnostic, onEvent: sink)
+        }
         loop.mediaPlaying = { [weak self] in self?.musicPlaying ?? false }
         self.loop = loop
         return loop
@@ -320,7 +327,7 @@ final class VoiceController {
             speaking = true
             if listener === whisperListener {
                 whisperListener.interrupt = { [weak self] in
-                    self?.speaker.stop()
+                    if let loop = self?.loop { loop.interruptSpeech() } else { self?.speaker.stop() }
                     self?.chat.setStatus("Dinliyorum…")
                 }
             }
