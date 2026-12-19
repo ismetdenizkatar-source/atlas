@@ -45,7 +45,8 @@ def transcribe(audio: np.ndarray) -> dict:
     # Drop the former prompt fragment before any retry or chat handoff.
     # Do not substitute another guess for a known spurious transcript.
     words = " ".join(s.get("text", "").strip() for s in segments).strip(" .,!?:…").lower().replace("\u0307", "")
-    if words in {"ingilizce karışık", "türkçe ve ingilizce karışık"}:
+    if words in {"ingilizce karışık", "türkçe ve ingilizce karışık",
+                 "ingilizce karışık konuşma", "türkçe ve ingilizce karışık konuşma"}:
         return {"text": "", "avg_logprob": -2}
     # Keep a standalone wake word local instead of replacing it with an
     # unrelated English hypothesis. Never grant a command this exception.

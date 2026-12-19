@@ -32,7 +32,7 @@ public enum TranscriptFilter {
         var candidate = trimmed
         if case .command(let rest) = WakeWord.parse(trimmed) { candidate = rest }
         let shortPhrase = WakeWord.fold(candidate).replacingOccurrences(of: "ıngilizce", with: "ingilizce")
-        if ["ingilizce karışık", "türkçe ve ingilizce karışık"].contains(shortPhrase) { return nil }
+        if shortPhrase.range(of: #"^(?:türkçe (?:ve )?)?ingilizce karışık(?: konuşma)?$"#,options:.regularExpression) != nil { return nil }
         if hallucinations.contains(where: { folded.contains($0) }) { return nil }
         // Repetition is a decoder failure, not a command. Never salvage a command
         // prefix from a suspect transcript. Keep short emphatic repetitions.
@@ -251,6 +251,23 @@ public struct SpeechInterruption {
             return false
         }
         pending = true
+        return true
+    }
+
+    /// Level changes nominate a candidate. Only an independently transcribed
+    /// wake phrase can authorize stopping the speaker.
+    public var verificationWindow: [Float]? {
+        guard pending, lead.count >= 11520 else { return nil }
+        return lead
+    }
+
+    public static func confirmsWake(_ input: String?, playback: String) -> Bool {
+        guard let input, let clean = TranscriptFilter.clean(input),
+              WakeWord.parse(clean) != .none else { return false }
+        let reply = WakeWord.fold(playback)
+        let phrase = WakeWord.fold(clean)
+        if (" " + reply + " ").contains(" " + phrase + " ") { return false }
+        if case .wakeOnly = WakeWord.parse(clean), reply.split(separator: " ").contains("atlas") { return false }
         return true
     }
 

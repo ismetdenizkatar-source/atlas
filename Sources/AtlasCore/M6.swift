@@ -152,7 +152,7 @@ extension M6 {
     }
 
     public static func musicSearch(_ query: String) -> URL? {
-        guard !query.isEmpty, let term = query.addingPercentEncoding(withAllowedCharacters: .alphanumerics) else { return nil }
+        guard !query.isEmpty, query.count <= 200, query.rangeOfCharacter(from: .controlCharacters) == nil, let term = query.addingPercentEncoding(withAllowedCharacters: .alphanumerics) else { return nil }
         return URL(string: "music://music.apple.com/search?term=" + term)
     }
 
@@ -184,17 +184,45 @@ extension M6 {
     public static func cleanSong(_ query: String) -> String {
         let s = query.replacingOccurrences(of: #"(?i)(?<=\p{L})['’](?:den|dan|ten|tan|in|ın|ün|un)(?=\s)"#, with:"", options:.regularExpression)
         let name = SpeechText.collapse(s)
+        if ["santis rastafari","saintiz rastafari","santiz rastafari","rastafari santis","rastafari saintiz"].contains(WakeWord.fold(name)) {
+            return "Santiz Rastafari"
+        }
         if ["adela love song","adela lovesong","adele love song"].contains(WakeWord.fold(name)) { return "Adele Lovesong" }
         return name
+    }
+
+    static func unfinishedArtist(_ input: String) -> String? {
+        var s = input
+        if case .command(let rest) = WakeWord.parse(s) { s = rest }
+        guard s.hasSuffix("...") || s.hasSuffix("…"),
+              let prefix = s.range(of:#"(?i)^(?:bana\s+)?(?:apple music|apple müzik|müzik uygulaması)\s+üzerinden(?:\s|[.…])+"#,options:.regularExpression) else { return nil }
+        let name = String(s[prefix.upperBound...]).trimmingCharacters(in: .whitespacesAndNewlines.union(.punctuationCharacters))
+        return !name.isEmpty && name.count <= 60 && name.split(separator:" ").count <= 3 ? name : nil
+    }
+
+    static func continuedSong(artist: String, reply: String) -> String? {
+        let title = reply.trimmingCharacters(in: .whitespacesAndNewlines.union(.punctuationCharacters))
+        let q = WakeWord.fold(title)
+        guard !title.isEmpty, title.count <= 65, !reply.contains("?"), !wantsVideo(reply),
+              WakeWord.parse(reply) == .none, !WakeWord.isEnd(reply),
+              !tracksMatch(artist, title), !tracksMatch(title, artist),
+              title.split(separator:" ").count <= 5,
+              title.range(of:#"^[\p{L}\p{M}\p{N} '’&-]+$"#,options:.regularExpression) != nil,
+              !["boş ver","sağ ol","bir dakika","bir saniye","nasılsın","bilmiyorum","istemiyorum","yok","evet","hayır","tamam","yeniden","tekrar"].contains(q),
+              Set(q.split(separator:" ")).isDisjoint(with:["iptal","vazgeç","vazgeçtim","dur","durdur","bekle","kapat","sus","aç","çal","hayır","mikrofon","hava","saat","neden","teşekkür","arama","kalsın","atlas"])
+        else { return nil }
+        return cleanSong(artist + " " + title)
     }
 
     static func directSong(_ request: String) -> String? {
         var raw = request
         if case .command(let rest) = WakeWord.parse(raw) { raw = rest }
-        let stripped = raw.replacingOccurrences(of: #"(?i)^(?:müzik uygulaması|apple music|apple müzik) (?:üzerinden|üzerinde|ile)\s+"#,with:"",options:.regularExpression)
+        raw = SpeechText.collapse(raw.replacingOccurrences(of:#"(?:\.{3,}|…)"#,with:" ",options:.regularExpression))
+        let stripped = raw.replacingOccurrences(of: #"(?i)^(?:bana )?(?:müzik uygulaması|apple music|apple müzik) (?:üzerinden|üzerinde|ile)\s+"#,with:"",options:.regularExpression)
         let explicit = stripped != raw
         raw = stripped
         let q = WakeWord.fold(raw)
+        if cleanSong(raw.trimmingCharacters(in: .punctuationCharacters)) == "Santiz Rastafari" { return "Santiz Rastafari" }
         guard !wantsVideo(raw), q.count < 160, !raw.contains("\n"),
               !["playlist","liste","arşiv","spotify","uygulama","dosya","şarkı sözü","çalma","kitap","alarm","tarif","film","kütüphane","http"," sonra "," ve "," ama "].contains(where: q.contains)
         else { return nil }
