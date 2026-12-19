@@ -87,6 +87,7 @@ final class WhisperListener: Listener {
 
     var onLevel: ((Double) -> Void)?
     var playback = ""
+    var playbackSnapshot: (() -> (PlaybackReference?, TimeInterval))?
     var interrupt: (() -> Void)? {
         didSet { interruption.resetMonitor() }
     }
@@ -133,7 +134,9 @@ final class WhisperListener: Listener {
             }
             guard current == generation else { return nil }
             if let decoded {
-                if !interrupted || (decoded != "[ses belirsiz]" && !SpeechInterruption.discard(decoded, playback: playback)) {
+                if !interrupted { return decoded }
+                if decoded != "[ses belirsiz]" && !SpeechInterruption.discard(decoded, playback: playback) {
+                    if case .command(let command) = WakeWord.parse(decoded) { return command }
                     return decoded
                 }
             }
@@ -225,7 +228,7 @@ final class WhisperListener: Listener {
             guard format.channelCount > 0, format.sampleRate > 0 else { throw URLError(.cannotDecodeContentData) }
             guard let converter = AVAudioConverter(from: format, to: target) else { throw URLError(.cannotDecodeContentData) }
             let target = self.target
-            input.installTap(onBus: 0, bufferSize: 2048, format: format) { [weak self] buffer, _ in
+            input.installTap(onBus: 0, bufferSize: 512, format: format) { [weak self] buffer, _ in
                 let ratio = target.sampleRate / format.sampleRate
                 let capacity = AVAudioFrameCount(Double(buffer.frameLength) * ratio) + 32
                 guard let output = AVAudioPCMBuffer(pcmFormat: target, frameCapacity: capacity) else { return }
@@ -273,7 +276,15 @@ final class WhisperListener: Listener {
         if lastState != .receiving { reportState() }
         onLevel?(min(1, Double(level) * 45))
         if interrupt != nil || interruption.pending {
-            if interruption.push(samples, rms: level, floor: activity.noiseFloor, echoControl: false) {
+            let shouldStop: Bool
+            if !playback.isEmpty {
+                let (reference, position) = playbackSnapshot?() ?? (nil, 0)
+                shouldStop = interruption.pushSpeaking(samples, floor: activity.noiseFloor,
+                                                        reference: reference, position: position)
+            } else {
+                shouldStop = interruption.push(samples, rms: level, floor: activity.noiseFloor, echoControl: false)
+            }
+            if shouldStop {
                 let stop = interrupt
                 interrupt = nil
                 stop?()

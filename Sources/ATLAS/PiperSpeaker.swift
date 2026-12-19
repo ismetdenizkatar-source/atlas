@@ -24,6 +24,10 @@ final class PiperSpeaker: NSObject, Speaker, AVAudioPlayerDelegate {
     private let session = URLSession(configuration: .ephemeral)
     private var process: Process?
     private var player: AVAudioPlayer?
+    private var reference: PlaybackReference?
+    var playbackSnapshot: (PlaybackReference?, TimeInterval) {
+        (reference, player?.currentTime ?? 0)
+    }
     private var playContinuation: CheckedContinuation<Void, Never>?
     private var stopped = false
     private var reported = false
@@ -69,8 +73,9 @@ final class PiperSpeaker: NSObject, Speaker, AVAudioPlayerDelegate {
 
     func stop() {
         stopped = true
-        next?.cancel()
+        player?.volume = 0
         player?.stop()
+        next?.cancel()
         resumePlay()
         fallback.stop()
     }
@@ -137,6 +142,7 @@ final class PiperSpeaker: NSObject, Speaker, AVAudioPlayerDelegate {
 
     private func play(_ data: Data) async {
         guard !stopped, let player = try? AVAudioPlayer(data: data) else { return }
+        reference = PlaybackReference(wav: data)
         self.player = player
         player.isMeteringEnabled = true
         player.delegate = self
@@ -147,12 +153,18 @@ final class PiperSpeaker: NSObject, Speaker, AVAudioPlayerDelegate {
     }
 
     private func resumePlay() {
+        player?.delegate = nil
+        player = nil
+        reference = nil
         let continuation = playContinuation
         playContinuation = nil
         continuation?.resume()
     }
 
     nonisolated func audioPlayerDidFinishPlaying(_ player: AVAudioPlayer, successfully flag: Bool) {
-        Task { @MainActor in self.resumePlay() }
+        Task { @MainActor in
+            guard self.player === player else { return }
+            self.resumePlay()
+        }
     }
 }

@@ -34,7 +34,7 @@ final class MacSpeaker: NSObject, Speaker, AVSpeechSynthesizerDelegate {
 
     func stop() {
         current = nil
-        if synthesizer.isSpeaking { synthesizer.stopSpeaking(at: .immediate) }
+        synthesizer.stopSpeaking(at: .immediate)
         resume()
     }
 

@@ -199,3 +199,78 @@ final class MicrophoneRecoveryTests: XCTestCase {
         }
     }
 }
+
+final class PlaybackInterruptionTests: XCTestCase {
+    private func signal(_ count: Int, seed: Int, amplitude: Float) -> [Float] {
+        var state = seed
+        return (0..<count).map { _ in
+            state = (state * 48271) % 2147483647
+            return (Float(state) / 1073741824 - 1) * amplitude
+        }
+    }
+
+    private func makeReference(_ samples: [Float]) throws -> PlaybackReference {
+        try XCTUnwrap(PlaybackReference(wav: WAVEncoder.pcm16(samples: samples, sampleRate: 16000)))
+    }
+
+    func testQuietCallAcrossConsonantGapCutsBeforeWhisper() throws {
+        let ref = try makeReference(signal(16000, seed: 42, amplitude: 0.5))
+        var gate = SpeechInterruption()
+        let frame = signal(160, seed: 846, amplitude: 0.018)
+        let silence = Array(repeating: Float.zero, count: 160)
+        var firstHit: Int?
+        for index in 0..<12 {
+            let audio = (3...4).contains(index) ? silence : frame
+            if gate.pushSpeaking(audio, floor: 0.001, reference: ref, position: 0.7 + Double(index)/100) {
+                XCTAssertNil(firstHit)
+                firstHit = index
+            }
+        }
+        XCTAssertEqual(firstHit, 7)
+        XCTAssertTrue(gate.pending)
+        gate.resetMonitor()
+        let handedOff = gate.take()
+        XCTAssertEqual(handedOff.count, 1920)
+        XCTAssertEqual(Array(handedOff.prefix(160)), frame)
+        XCTAssertTrue(gate.take().isEmpty)
+    }
+
+    func testDelayedSpeakerAudioDoesNotStopItself() throws {
+        let output = signal(32000, seed: 123, amplitude: 0.4)
+        let ref = try makeReference(output)
+        var gate = SpeechInterruption()
+        for i in 0..<120 {
+            let start = i*160
+            let echo = output[start..<(start+160)].map { -0.15 * $0 }
+            let position = Double(start+160) / 16000 + 0.072
+            XCTAssertFalse(gate.pushSpeaking(echo, floor: 0.001, reference: ref, position: position))
+        }
+        XCTAssertFalse(gate.pending)
+        let speech = signal(1600, seed: 602, amplitude: 0.06)
+        XCTAssertTrue(gate.pushSpeaking(speech, floor: 0.001, reference: ref, position: 1.372))
+    }
+
+    func testLoudClickInLargeCallbackDoesNotCutPlayback() throws {
+        var input = Array(repeating: Float.zero, count: 2048)
+        input[450] = 1
+        var gate = SpeechInterruption()
+        let ref = try makeReference(signal(16000, seed: 38, amplitude: 0.4))
+        XCTAssertFalse(gate.pushSpeaking(input, floor: 0.001, reference: ref, position: 0.7))
+    }
+
+    func testSpokenNameGoesQuietOnlyDuringReply() {
+        XCTAssertTrue(SpeechInterruption.discard("Atlas!", playback: "Uzun bir yanıt."))
+        XCTAssertFalse(SpeechInterruption.discard("Atlas!", playback: ""))
+        XCTAssertFalse(SpeechInterruption.discard("Atlas, saat kaç?", playback: "Uzun bir yanıt."))
+        XCTAssertEqual(WakeWord.parse("Atlas!"), .wakeOnly)
+    }
+
+    func testUnsupportedAudioUsesConservativeGate() {
+        XCTAssertNil(PlaybackReference(wav: Data([1,2,3])))
+        let wav = WAVEncoder.pcm16(samples: [0.1, 0.2], sampleRate: 16000)
+        XCTAssertNil(PlaybackReference(wav: wav.dropLast()))
+        var gate = SpeechInterruption()
+        XCTAssertFalse(gate.pushSpeaking([Float](repeating: 0.003, count: 3200), floor: 0.001, reference: nil, position: 0))
+        XCTAssertTrue(gate.pushSpeaking([Float](repeating: 0.03, count: 1600), floor: 0.001, reference: nil, position: 0))
+    }
+}
