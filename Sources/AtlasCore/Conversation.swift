@@ -20,12 +20,14 @@ public final class Conversation {
     public nonisolated static let expertModel = "claude-sonnet-5-5"
     public nonisolated static let toolLimitMessage = "Bu istekte araç sınırına ulaşıldı."
 
+    private var pendingSongs: (options: [SongOption], date: Date)?
     private var pendingArtist: (name: String, date: Date)?
     private var digest = ""
     private var revision = 0
     private var pending: Task<(String, [String]), Error>?
     public func cancelPending() {
         pendingArtist = nil
+        pendingSongs = nil
         revision += 1
         pending?.cancel()
     }
@@ -75,6 +77,7 @@ public final class Conversation {
         var actions: [String] = []
         if let diagnostic = Self.microphoneReply(text, spoken: spoken, status: voiceStatus) {
             pendingArtist = nil
+            pendingSongs = nil
             reply = diagnostic
         } else if let tools {
             let request = Task { try await self.runWithTools(window, system: system, maxTokens: maxTokens, executor: tools) }
@@ -124,8 +127,10 @@ public final class Conversation {
 
     /// The tool loop. Assistant blocks are sent back exactly as received; only the final text enters history.
     private func runWithTools(_ window: [ChatMessage], system: String, maxTokens: Int, executor: ToolExecutor) async throws -> (String, [String]) {
+        let choices = pendingSongs
         let artist = pendingArtist
         pendingArtist = nil
+        pendingSongs = nil
         if executor is SessionContext, let name = M6.unfinishedArtist(window.last?.text ?? "") {
             pendingArtist = (name, Date())
             return ("Hangi şarkısını açayım?", [])
@@ -145,12 +150,20 @@ public final class Conversation {
         }
         let requestText = window.last?.text ?? ""
         var song = M6.directSong(requestText)
+        if let choices, Date().timeIntervalSince(choices.date) < 30, song == nil {
+            if ["hayır","iptal","vazgeç","hiçbiri","boş ver"].contains(WakeWord.fold(requestText)) {
+                return ("Tamam, çalmıyorum.", [])
+            }
+            song = SongOption.selected(requestText,from:choices.options)
+        }
         if let artist, Date().timeIntervalSince(artist.date) < 20, song == nil {
             song = M6.continuedSong(artist: artist.name, reply: requestText)
         }
         if executor is SessionContext, let query = song {
             try Task.checkCancellation()
             let result = await executor.run("muzik",input:["islem":"cal","sorgu":.string(query)])
+            try Task.checkCancellation()
+            if !result.songOptions.isEmpty { pendingSongs = (result.songOptions, Date()) }
             onToolUse?("muzik",result.text)
             return (result.text, ["[İşlem: muzik → \(result.text)]"])
         }
@@ -229,6 +242,8 @@ public final class Conversation {
                        let query = use.input["deger"]?.stringValue, !query.isEmpty,
                        M6.singlePlayback(requestText) || recent || requestText.contains("şarkı") {
                         let result = await executor.run("muzik", input:["islem":"cal","sorgu":.string(query)])
+                        try Task.checkCancellation()
+                        if !result.songOptions.isEmpty { pendingSongs = (result.songOptions, Date()) }
                         onToolUse?("muzik",result.text)
                         return (result.text, ["[İşlem: muzik → \(result.text)]"])
                     }
@@ -239,6 +254,11 @@ public final class Conversation {
                     let log = ["brave","ekran","hafiza","kontrol"].contains(use.name) ? "Özel içerik saklanmadı" : String(outcome.text.prefix(1000))
                     actions.append("[İşlem: \(use.name) → \(outcome.isError ? "HATA: " : "")\(log)]")
                     outcomes.append(outcome.text)
+                    if use.name == "muzik", !outcome.songOptions.isEmpty {
+                        try Task.checkCancellation()
+                        pendingSongs = (outcome.songOptions, Date())
+                        return (outcome.text,actions)
+                    }
                     if use.name == "muzik", executor is SessionContext, use.input["sorgu"] != nil,
                        turn.toolUses.count == 1, !M6.wantsVideo(requestText) {
                         return (outcome.text, actions)
@@ -273,6 +293,7 @@ public final class Conversation {
         revision += 1
         digest = ""
         pendingArtist = nil
+        pendingSongs = nil
         history.removeAll()
     }
 }

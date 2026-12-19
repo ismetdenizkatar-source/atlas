@@ -4,6 +4,7 @@ public struct ToolOutcome: Equatable {
     public let text: String
     public let isError: Bool
     public var jpeg: Data?
+    public var songOptions: [SongOption] = []
     public init(text: String, isError: Bool) { self.text = text; self.isError = isError }
     public static func ok(_ text: String) -> ToolOutcome { ToolOutcome(text: text, isError: false) }
     public static func error(_ text: String) -> ToolOutcome { ToolOutcome(text: text, isError: true) }
@@ -36,7 +37,7 @@ public enum ToolCatalog {
             tool("hafiza","Yalnızca kullanıcı açıkça hatırlamanı isterse tercihi veya proje özetini onayla sakla. Düzenleme ve silme için yönetimi aç.",
                  ["metin":prop("string","Hatırlanacak kısa bilgi, boş ise yönetim")],required:[]),
             tool("uygulama_kapat","Belirtilen uygulamadan onayla çık. ATLAS da olabilir.",["ad":prop("string","Uygulama adı")],required:["ad"]),
-            tool("muzik", "Spotify ya da Müzik (Apple Music) uygulamasını yönetir: çal, duraklat, sonraki, önceki ya da şu an çalanı söyle. 'cal' ile birlikte sorgu verilirse önce Apple Music genel araması açılır. Arşiv taranmaz. Eşleşme yoksa YouTube otomatik denenir. bastan mevcut şarkıyı sıfırlar. Sonuç metni gerçekte ne olduğunu söyler; ona göre konuş.",
+            tool("muzik", "Spotify ya da Müzik (Apple Music) uygulamasını yönetir: çal, duraklat, sonraki, önceki ya da şu an çalanı söyle. 'cal' ile birlikte sorgu verilirse önce Apple Music genel araması açılır. Arşiv taranmaz. Sanatçı ve şarkı adını duyulduğu gibi sorguya ekle. Belirsizse araç seçenek sunar. Eşleşme yoksa YouTube otomatik denenir. bastan mevcut şarkıyı sıfırlar. Sonuç metni gerçekte ne olduğunu söyler; ona göre konuş.",
                  ["islem": ["type": "string", "enum": ["cal", "duraklat", "sonraki", "onceki", "calan","bastan"], "description": "Yapılacak işlem"],
                   "sorgu": prop("string", "Çalınacak şarkı, sanatçı ya da albüm (isteğe bağlı, sadece 'cal' ile)"),
                   "playlist": prop("string", "Çalınacak playlist'in adı ya da bir kısmı (isteğe bağlı, sadece 'cal' ile, Müzik uygulaması)")],
