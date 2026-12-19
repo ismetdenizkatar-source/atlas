@@ -147,33 +147,9 @@ extension M6 {
 }
 
 extension M6 {
-    public enum CatalogResult: Equatable {
-        case track(String, String, URL), missing, unknown
-    }
-
     public static func musicSearch(_ query: String) -> URL? {
         guard !query.isEmpty, query.count <= 200, query.rangeOfCharacter(from: .controlCharacters) == nil, let term = query.addingPercentEncoding(withAllowedCharacters: .alphanumerics) else { return nil }
         return URL(string: "music://music.apple.com/search?term=" + term)
-    }
-
-    public static func catalogResult(_ data: Data, status: Int, query: String) -> CatalogResult {
-        guard status == 200, let root = try? JSONDecoder().decode(JSONValue.self, from: data),
-              let hits = root["results"]?.arrayValue, root["resultCount"]?.doubleValue == Double(hits.count) else { return .unknown }
-        var incomplete = false
-        for hit in hits {
-            guard let title = hit["trackName"]?.stringValue, let artist = hit["artistName"]?.stringValue else {
-                incomplete = true
-                continue
-            }
-            guard tracksMatch(query, title + " " + artist) else { continue }
-            guard let link = hit["trackViewUrl"]?.stringValue, let url = webURL(link),
-                  ["music.apple.com","itunes.apple.com"].contains(url.host ?? ""),
-                  let id = hit["trackId"]?.doubleValue, id > 0, id < 1e15, id.rounded() == id,
-                  let native = URL(string:"music://music.apple.com/tr/song/\(Int64(id))?app=music&play=1")
-            else { return .unknown }
-            return .track(title, artist, native)
-        }
-        return incomplete || hits.count >= 50 ? .unknown : .missing
     }
 
     static func wantsVideo(_ request: String) -> Bool {
@@ -183,12 +159,7 @@ extension M6 {
 
     public static func cleanSong(_ query: String) -> String {
         let s = query.replacingOccurrences(of: #"(?i)(?<=\p{L})['’](?:den|dan|ten|tan|in|ın|ün|un)(?=\s)"#, with:"", options:.regularExpression)
-        let name = SpeechText.collapse(s)
-        if ["santis rastafari","saintiz rastafari","santiz rastafari","rastafari santis","rastafari saintiz"].contains(WakeWord.fold(name)) {
-            return "Santiz Rastafari"
-        }
-        if ["adela love song","adela lovesong","adele love song"].contains(WakeWord.fold(name)) { return "Adele Lovesong" }
-        return name
+        return SpeechText.collapse(s)
     }
 
     static func unfinishedArtist(_ input: String) -> String? {
@@ -222,11 +193,13 @@ extension M6 {
         let explicit = stripped != raw
         raw = stripped
         let q = WakeWord.fold(raw)
-        if cleanSong(raw.trimmingCharacters(in: .punctuationCharacters)) == "Santiz Rastafari" { return "Santiz Rastafari" }
         guard !wantsVideo(raw), q.count < 160, !raw.contains("\n"),
               !["playlist","liste","arşiv","spotify","uygulama","dosya","şarkı sözü","çalma","kitap","alarm","tarif","film","kütüphane","http"," sonra "," ve "," ama "].contains(where: q.contains)
         else { return nil }
-        guard let suffix = raw.range(of: #"(?i)\s+(?:çal|aç|çalar mısın|açar mısın|çalabilir misin|açabilir misin)[.!?,…\s]*$"#, options:.regularExpression) else { return nil }
+        guard let suffix = raw.range(of: #"(?i)\s+(?:çal|aç|çalar mısın|açar mısın|çalabilir misin|açabilir misin)[.!?,…\s]*$"#, options:.regularExpression) else {
+            guard explicit, !raw.contains("?"), !q.isEmpty, !q.contains(" nasıl"), !q.contains("mısın") else { return nil }
+            return cleanSong(raw.trimmingCharacters(in:.punctuationCharacters))
+        }
         var song = String(raw[..<suffix.lowerBound])
         let artist = song.range(of: #"(?i)['’](?:den|dan|ten|tan)\s"#,options:.regularExpression) != nil
         let marked = WakeWord.fold(song).hasSuffix(" şarkısını")

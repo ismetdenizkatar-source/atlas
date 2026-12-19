@@ -551,21 +551,27 @@ extension MacToolExecutor {
         let opened = ProcessInfo.processInfo.systemUptime
         let searchStatus = submitted ? "Müzik’te arama metnini doğrulayıp gönderdim." :
             (AXIsProcessTrusted() ? "Müzik’te arama alanını doğrulayamadım." : "Arama alanını denetlemek için ATLAS’a Erişilebilirlik izni gerekiyor.")
-        // Public catalog metadata supplements the native search. A network
-        // failure or an incomplete response is not a negative search result.
-        var parts = URLComponents(string:"https://itunes.apple.com/search")!
-        parts.queryItems = ["term":query,"country":"TR","media":"music","entity":"song","limit":"50"].map {
-            URLQueryItem(name:$0.key,value:$0.value)
-        }
-        guard let url = parts.url,
-              let (data,response) = try? await URLSession.shared.data(for:URLRequest(url:url,timeoutInterval:8)),
-              let http = response as? HTTPURLResponse else {
-            return .error(searchStatus + " Apple kataloğu yanıt vermedi.")
+        let result = await M6.resolveSong(query) { term in
+            var parts = URLComponents(string:"https://itunes.apple.com/search")!
+            parts.queryItems = ["term":term,"country":"TR","media":"music","entity":"song","limit":"50"].map {
+                URLQueryItem(name:$0.key,value:$0.value)
+            }
+            guard let url = parts.url,
+                  let (data,response) = try? await URLSession.shared.data(for:URLRequest(url:url,timeoutInterval:5)),
+                  let http = response as? HTTPURLResponse else { return nil }
+            return (data,http.statusCode)
         }
         let remaining = 1.0 - (ProcessInfo.processInfo.systemUptime - opened)
         if remaining > 0 { try? await Task.sleep(nanoseconds: UInt64(remaining * 1_000_000_000)) }
         guard !Task.isCancelled, !cancelled else { return denied() }
-        switch M6.catalogResult(data, status:http.statusCode, query:query) {
+        switch result {
+        case .choices(let options):
+            let names = options.map { $0.artist + " – " + $0.title }
+            let question = names.count == 1 ? names[0] + " mı demek istedin?" :
+                "Hangisini çalayım? " + names.joined(separator:", ") + "?"
+            var reply = ToolOutcome.ok(question)
+            reply.songOptions = options
+            return reply
         case .unknown:
             return .error(searchStatus + " Katalog sonucu belirsiz.")
         case .missing:
@@ -583,7 +589,7 @@ extension MacToolExecutor {
                 try? await Task.sleep(nanoseconds: 300_000_000)
                 guard !Task.isCancelled, !cancelled else { return denied() }
                 let state = appleScript("tell application \"Music\"\n\(nowPlaying)\nend tell",app:"Müzik")
-                if case .success(let track) = state, M6.tracksMatch(title+" "+artist,track) {
+                if case .success(let track) = state, M6.playingMatches(title:title, artist:artist, reported:track) {
                     return .ok("Çalıyor: "+track)
                 }
             }

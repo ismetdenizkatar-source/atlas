@@ -78,9 +78,9 @@ extension M6Tests {
 
 extension M6Tests {
     func testNamedMusicUsesCatalog() {
-        XCTAssertEqual(M6.directSong("Santis'den Rastafari açar mısın?"),"Santiz Rastafari")
-        XCTAssertEqual(M6.directSong("Adela Love Song açar mısın?"),"Adele Lovesong")
-        XCTAssertEqual(M6.directSong("Müzik uygulaması üzerinden Adele Love Song açar mısın?"),"Adele Lovesong")
+        XCTAssertEqual(M6.directSong("Santis'den Rastafari açar mısın?"),"Santis Rastafari")
+        XCTAssertEqual(M6.directSong("Adela Love Song açar mısın?"),"Adela Love Song")
+        XCTAssertEqual(M6.directSong("Müzik uygulaması üzerinden Adele Love Song açar mısın?"),"Adele Love Song")
         XCTAssertEqual(M6.directSong("Atlas, Tuyo çal."),"Tuyo")
         XCTAssertNil(M6.directSong("Brave üzerinden YouTube'da Hurt çal"))
         XCTAssertNil(M6.directSong("Müzik uygulamasını açar mısın?"))
@@ -108,17 +108,18 @@ extension M6Tests {
 
 extension M6Tests {
     func testAppleMusicSpellingAndSplitRequests() {
-        for query in ["Santis Rastafari", "Saintiz Rastafari.", "Atlas bana Apple Music üzerinden... ...Saintiz Rastafari açar mısın?"] {
-            XCTAssertEqual(M6.directSong(query), "Santiz Rastafari")
-        }
+        // Keep the original name until there is evidence from Apple.
+        XCTAssertEqual(M6.directSong("Atlas bana Apple Music üzerinden... ...Saintiz Rastafari açar mısın?"),"Saintiz Rastafari")
+        XCTAssertEqual(M6.directSong("Apple Music üzerinden Santis Rastafari."),"Santis Rastafari")
+        XCTAssertNil(M6.directSong("Nasılsın?"))
         XCTAssertNil(M6.musicSearch("Hurt\n"))
         XCTAssertNil(M6.unfinishedArtist("Apple Music üzerinden... Adele Lovesong çal."))
         for reply in ["Boş ver.", "Atlas, mikrofonu kapat.", "YouTube aç", "Hava nasıl?", "İptal", "Kalsın", "Hayır vazgeçtim."] {
             XCTAssertNil(M6.continuedSong(artist:"Adele",reply:reply))
         }
-        XCTAssertEqual(M6.continuedSong(artist:"Adele",reply:"Love Song."),"Adele Lovesong")
+        XCTAssertEqual(M6.continuedSong(artist:"Adele",reply:"Love Song."),"Adele Love Song")
         let fixture = Data(#"{"resultCount":2,"results":[{"trackName":"Rastafari","artistName":"DronGo"},{"trackName":"Rastafari","artistName":"Santiz","trackId":1821506881,"trackViewUrl":"https://music.apple.com/tr/song/1821506881"}]}"#.utf8)
-        guard case .track("Rastafari","Santiz",_) = M6.catalogResult(fixture,status:200,query:"Santiz Rastafari") else {
+        guard case .track("Rastafari","Santiz",_) = M6.catalogResult(fixture,status:200,query:"Santis Rastafari") else {
             return XCTFail("Wrong artist or fallback")
         }
     }
@@ -126,13 +127,17 @@ extension M6Tests {
 
 @MainActor
 private final class MusicSession: ToolExecutor, SessionContext {
+    var options: [SongOption] = []
     var calls: [(String, JSONValue)] = []
     var context: String { "" }
     func beginTurn() {}
     func endTurn() {}
     func run(_ name: String, input: JSONValue) async -> ToolOutcome {
         calls.append((name,input))
-        return .ok("Arama gönderildi.")
+        var result = ToolOutcome.ok("Arama gönderildi.")
+        result.songOptions = options
+        options = []
+        return result
     }
 }
 
@@ -146,11 +151,32 @@ extension M6LoopTests {
         XCTAssertTrue(session.calls.isEmpty)
         _ = try await c.send("Rastafari",spoken:true)
         XCTAssertEqual(session.calls.map(\.0),["muzik"])
-        XCTAssertEqual(session.calls.first?.1["sorgu"]?.stringValue,"Santiz Rastafari")
+        XCTAssertEqual(session.calls.first?.1["sorgu"]?.stringValue,"Saintiz Rastafari")
         XCTAssertTrue(fake.requests.isEmpty)
         _ = try await c.send("Apple Music üzerinden Adele…",spoken:true)
         c.cancelPending()
         _ = try await c.send("Hurt",spoken:true)
         XCTAssertEqual(session.calls.count,1)
+    }
+}
+
+extension M6LoopTests {
+    func testSongChoiceOnlyAppliesToNextTurn() async throws {
+        let fake = FakeTransport([(200,endResponse("Tamam."))])
+        let session = MusicSession()
+        let c = Conversation(client:ClaudeClient(apiKey:"k",transport:fake),userName:nil,tools:session)
+        let options = [SongOption(title:"Signal",artist:"Echo"),SongOption(title:"Signal",artist:"Delta")]
+        session.options = options
+        _ = try await c.send("Signal çal",spoken:true)
+        _ = try await c.send("İkincisi.",spoken:true)
+        XCTAssertEqual(session.calls.map { $0.1["sorgu"]?.stringValue }, ["Signal","Delta Signal"])
+        session.options = options
+        _ = try await c.send("Signal çal")
+        _ = try await c.send("Hayır.")
+        XCTAssertEqual(session.calls.count,3)
+        XCTAssertTrue(fake.requests.isEmpty)
+        _ = try await c.send("İkincisi.")
+        XCTAssertEqual(session.calls.count,3)
+        XCTAssertEqual(fake.requests.count,1)
     }
 }
