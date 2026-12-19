@@ -484,7 +484,7 @@ extension MacToolExecutor {
         brave("return execute active tab of front window javascript " + ToolArgs.appleScriptString(code))
     }
 
-    private let activeURLScript = "return URL of active tab of front window"
+    private var activeURLScript: String { "return URL of active tab of front window" }
     private var browserFailure: ToolOutcome {
         .error("Brave’in etkin sekmesini doğrulayamadım. Mac’te ATLAS’ın Brave otomasyon iznini kontrol et.")
     }
@@ -600,7 +600,10 @@ extension MacToolExecutor {
         if ["oynat","devam","duraklat"].contains(action) {
             guard let page = M6.youtubePage(active) else { return .error("Etkin sekmede YouTube videosu veya araması açık değil.") }
             let target: String
-            if case .results = page { target = "İlk YouTube sonucunu oynat" }
+            if case .results = page {
+                guard action != "duraklat" else { return .error("Arama sonuçlarında duraklatılacak bir video yok.") }
+                target = "İlk YouTube sonucunu oynat"
+            }
             else { target = action == "duraklat" ? "Videoyu duraklat" : "Videoyu başlat" }
             guard approve(target,active) else { return denied() }
             return await youtubePlayback(active, pause: action == "duraklat")

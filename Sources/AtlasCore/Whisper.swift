@@ -365,3 +365,25 @@ public struct PlaybackReference {
         return false
     }
 }
+
+/// One instance per input tap. Record delivery on the audio callback so a
+/// busy UI or synchronous Apple event cannot masquerade as a lost microphone.
+/// The audio thread skips a measurement rather than waiting for a reader.
+public final class InputHeartbeat: @unchecked Sendable {
+    private let lock = NSLock()
+    private var health: MicrophoneHealth
+
+    public init(now: TimeInterval) { health = MicrophoneHealth(now: now) }
+
+    public func observe(rms: Float, now: TimeInterval) {
+        guard lock.try() else { return }
+        defer { lock.unlock() }
+        health.observe(rms: rms, now: now)
+    }
+
+    public func state(at now: TimeInterval) -> MicrophoneHealth.State {
+        lock.lock()
+        defer { lock.unlock() }
+        return health.state(at: now)
+    }
+}

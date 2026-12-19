@@ -93,7 +93,7 @@ final class WhisperListener: Listener {
     }
     private var interruption = SpeechInterruption()
     private var monitor: Timer?
-    private var health = MicrophoneHealth(now: ProcessInfo.processInfo.systemUptime)
+    private var health = InputHeartbeat(now: ProcessInfo.processInfo.systemUptime)
     private var lastState: MicrophoneHealth.State = .waiting
     private var recovery = InputRecovery()
     private var retry: Task<Void, Never>?
@@ -176,7 +176,7 @@ final class WhisperListener: Listener {
         preRoll.removeAll()
         utterance.removeAll()
         collecting = false
-        health = MicrophoneHealth(now: ProcessInfo.processInfo.systemUptime)
+        health = InputHeartbeat(now: ProcessInfo.processInfo.systemUptime)
         lastState = .waiting
         onLevel?(0)
     }
@@ -251,6 +251,8 @@ final class WhisperListener: Listener {
             // Use the native input route. Keep system voice processing off:
             // the wake word must reach the detector even at low input levels.
             let epoch = tapEpoch
+            health = InputHeartbeat(now: ProcessInfo.processInfo.systemUptime)
+            let heartbeat = health
             let format = input.outputFormat(forBus: 0)
             guard format.channelCount > 0, format.sampleRate > 0 else { throw URLError(.cannotDecodeContentData) }
             guard let converter = AVAudioConverter(from: format, to: target) else { throw URLError(.cannotDecodeContentData) }
@@ -272,9 +274,13 @@ final class WhisperListener: Listener {
                 }
                 guard error == nil, let channel = output.floatChannelData?[0] else { return }
                 let samples = Array(UnsafeBufferPointer(start: channel, count: Int(output.frameLength)))
+                guard !samples.isEmpty else { return }
+                let level = (samples.reduce(Float.zero) { $0 + $1 * $1 } / Float(samples.count)).squareRoot()
+                guard level.isFinite else { return }
+                heartbeat.observe(rms: level, now: ProcessInfo.processInfo.systemUptime)
                 Task { @MainActor in
                     guard let self, self.tapEpoch == epoch else { return }
-                    self.process(samples)
+                    self.process(samples, level: level)
                 }
             }
             tapInstalled = true
@@ -282,7 +288,6 @@ final class WhisperListener: Listener {
         if !engine.isRunning {
             engine.prepare()
             try engine.start()
-            health = MicrophoneHealth(now: ProcessInfo.processInfo.systemUptime)
             lastState = .waiting
             monitor?.invalidate()
             let epoch = tapEpoch
@@ -295,11 +300,7 @@ final class WhisperListener: Listener {
         }
     }
 
-    private func process(_ samples: [Float]) {
-        guard !samples.isEmpty else { return }
-        let level = (samples.reduce(Float.zero) { $0 + $1 * $1 } / Float(samples.count)).squareRoot()
-        guard level.isFinite else { return }
-        health.observe(rms: level, now: ProcessInfo.processInfo.systemUptime)
+    private func process(_ samples: [Float], level: Float) {
         if lastState != .receiving { reportState() }
         onLevel?(min(1, Double(level) * 45))
         if interrupt != nil || interruption.pending {
