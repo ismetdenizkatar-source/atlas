@@ -153,14 +153,17 @@ extension PiperPaths {
 public struct SpeechInterruption {
     private var lead: [Float] = []
     private var voiced = 0
+    private var recentVoice = [Bool]()
+    private var partialPower: Float = 0
+    private var partialCount = 0
+    private var echoFloor: Float = 0
     public private(set) var pending = false
 
     public init() {}
 
     public mutating func resetMonitor() {
         guard !pending else { return }
-        voiced = 0
-        lead.removeAll(keepingCapacity: true)
+        self = SpeechInterruption()
     }
 
     public mutating func push(_ samples: [Float], rms: Float, floor: Float, echoControl: Bool) -> Bool {
@@ -177,6 +180,45 @@ public struct SpeechInterruption {
         return true
     }
 
+    /// Called only during an answer. The gate operates on 10 ms frames so
+    /// a brief unvoiced consonant doesn't reset the whole word.
+    public mutating func pushSpeaking(_ samples: [Float], floor: Float,
+                                      reference: PlaybackReference?, position: TimeInterval) -> Bool {
+        if pending {
+            lead.append(contentsOf: samples.prefix(max(0, 32_000 - lead.count)))
+            return false
+        }
+        lead.append(contentsOf: samples)
+        if lead.count > 4000 { lead.removeFirst(lead.count - 4000) }
+        let threshold = max(reference == nil ? 0.014 : 0.0045, floor * 2.3, echoFloor * 1.45)
+        var candidate = false
+        for sample in samples {
+            partialPower += sample * sample
+            partialCount += 1
+            guard partialCount == 160 else { continue }
+            let level = (partialPower / 160).squareRoot()
+            partialCount = 0
+            partialPower = 0
+            recentVoice.append(level > threshold)
+            if recentVoice.count > 12 { recentVoice.removeFirst() }
+            let needed = reference == nil ? 9 : 6
+            if level > threshold && recentVoice.suffix(needed + 3).filter({ $0 }).count >= needed {
+                candidate = true
+            }
+        }
+        echoFloor *= 0.85
+        guard candidate else { return false }
+        if let reference, reference.matches(lead.suffix(1280), position: position) {
+            let tail = lead.suffix(1280)
+            let rms = (tail.reduce(Float.zero) { $0 + $1 * $1 } / Float(tail.count)).squareRoot()
+            echoFloor = max(echoFloor, min(0.007, rms))
+            recentVoice.removeAll(keepingCapacity: true)
+            return false
+        }
+        pending = true
+        return true
+    }
+
     public mutating func take() -> [Float] {
         guard pending else { return [] }
         defer { self = SpeechInterruption() }
@@ -184,6 +226,7 @@ public struct SpeechInterruption {
     }
 
     public static func discard(_ input: String, playback: String) -> Bool {
+        if !playback.isEmpty, WakeWord.parse(input) == .wakeOnly { return true }
         let words = WakeWord.fold(input).split(separator: " ")
         if ["dur","sus","bekle","atlas dur","atlas sus","atlas bekle","konuşmayı kes"].contains(words.joined(separator: " ")) { return true }
         let output = WakeWord.fold(playback).split(separator: " ")
@@ -224,5 +267,86 @@ public struct MicrophoneHealth {
         if now - (lastBuffer ?? started) >= 3 { return .stalled }
         if now - (lastSignal ?? started) >= 4 { return .silent }
         return lastSignal == nil ? .waiting : .receiving
+    }
+}
+
+/// A short-window comparison against the local Piper waveform. Work at 4 kHz
+/// and search over plausible audio output, input, and callback latency.
+public struct PlaybackReference {
+    private let samples: [Float]
+    private static let rate = 4000
+
+    public init?(wav: Data) {
+        // Piper sends little-endian mono PCM16 WAV. Unsupported audio takes
+        // the conservative path instead of guessing the playback format.
+        let bytes = [UInt8](wav)
+        func u16(_ i: Int) -> Int { Int(bytes[i]) | Int(bytes[i+1]) << 8 }
+        func u32(_ i: Int) -> Int { u16(i) | u16(i+2) << 16 }
+        guard bytes.count >= 44, bytes.prefix(4).elementsEqual("RIFF".utf8),
+              bytes[8..<12].elementsEqual("WAVE".utf8) else { return nil }
+        var offset = 12
+        var sampleRate = 0
+        while offset + 8 <= bytes.count {
+            let name = bytes[offset..<(offset+4)]
+            let length = u32(offset + 4)
+            offset += 8
+            guard length <= bytes.count - offset else { return nil }
+            if name.elementsEqual("fmt ".utf8) {
+                guard length >= 16, u16(offset) == 1, u16(offset+2) == 1,
+                      u16(offset+14) == 16 else { return nil }
+                sampleRate = u32(offset+4)
+            } else if name.elementsEqual("data".utf8) {
+                guard (8000...96000).contains(sampleRate), length >= 2 else { return nil }
+                let count = length / 2
+                var reduced = [Float]()
+                reduced.reserveCapacity(count * Self.rate / sampleRate)
+                var start = 0
+                while start < count {
+                    let end = (reduced.count + 1) * sampleRate / Self.rate
+                    guard end <= count else { break }
+                    var total = 0
+                    for i in start..<end { total += Int(Int16(truncatingIfNeeded: u16(offset + i*2))) }
+                    reduced.append(Float(total) / (32768 * Float(end - start)))
+                    start = end
+                }
+                samples = Array(repeating: 0, count: 320) + reduced
+                return
+            }
+            offset += length + (length & 1)
+        }
+        return nil
+    }
+
+    /// Match the shape independently of speaker volume and polarity.
+    func matches(_ microphone: ArraySlice<Float>, position: TimeInterval) -> Bool {
+        guard position.isFinite, position >= 0,
+              position < Double(samples.count) / Double(Self.rate) + 1 else { return false }
+        let count = min(320, microphone.count / 4)
+        guard count >= 200, samples.count >= count else { return false }
+        let cursor = 320 + Int(position * Double(Self.rate))
+        let first = max(0, cursor - count - 1400)
+        let last = min(samples.count - count, cursor - count + 120)
+        guard first <= last else { return false }
+        var probe = [Float]()
+        probe.reserveCapacity(count)
+        var energy: Float = 0
+        for i in stride(from: microphone.endIndex - count * 4, to: microphone.endIndex, by: 4) {
+            let sample = (microphone[i] + microphone[i+1] + microphone[i+2] + microphone[i+3]) * 0.25
+            probe.append(sample)
+            energy += sample * sample
+        }
+        guard energy > 0.000001 else { return false }
+        var power = samples[first..<(first+count)].reduce(Float.zero) { $0 + $1 * $1 }
+        for start in first...last {
+            if start > first {
+                let before = samples[start-1], after = samples[start+count-1]
+                power += after*after - before*before
+            }
+            guard power > 0.0001 else { continue }
+            var dot: Float = 0
+            for i in 0..<count { dot += probe[i] * samples[start+i] }
+            if dot * dot > 0.16 * energy * power { return true }
+        }
+        return false
     }
 }
