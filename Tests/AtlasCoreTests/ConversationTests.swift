@@ -92,15 +92,15 @@ final class PersonaSpokenTests: XCTestCase {
     }
 
     @MainActor
-    func testSpokenTurnUses1024Tokens() async throws {
+    func testSpokenAndWrittenTurnTokenLimits() async throws {
         let transport = FakeTransport()
         let conversation = Conversation(client: ClaudeClient(apiKey: "k", transport: transport), userName: nil)
         _ = try await conversation.send("merhaba", spoken: true)
         _ = try await conversation.send("yazılı")
         let bodies = try transport.requests.map { try XCTUnwrap(JSONSerialization.jsonObject(with: XCTUnwrap($0.httpBody)) as? [String: Any]) }
-        XCTAssertEqual(bodies[0]["max_tokens"] as? Int, 1024)
+        XCTAssertEqual(bodies[0]["max_tokens"] as? Int, 2500)
         XCTAssertTrue((bodies[0]["system"] as? String ?? "").contains("Markdown"))
-        XCTAssertEqual(bodies[1]["max_tokens"] as? Int, 1500)
+        XCTAssertEqual(bodies[1]["max_tokens"] as? Int, 3000)
     }
 }
 
