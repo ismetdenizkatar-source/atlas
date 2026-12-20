@@ -21,6 +21,7 @@ final class MacToolExecutor: ToolExecutor, SessionContext, MusicAccessStatus, Me
 
     let notes: NoteStore
     let agendaStore = AgendaStore()
+    let mcp = MCPManager()
     private let timers = TimerBook()
     private var timer: Timer?
 
@@ -62,7 +63,13 @@ final class MacToolExecutor: ToolExecutor, SessionContext, MusicAccessStatus, Me
         case "dosya_bul": return await findFiles(input)
         case "dosya_goster": return show(input)
         case "takvim", "hatirlatici", "gunluk_ozet": return await agenda(name, input: input)
-        default: return .error("Bilinmeyen araç: \(name)")
+        default:
+            if let target = MCPToolName.parse(name) {
+                let arguments = (try? JSONEncoder().encode(input)).map { String(decoding: $0, as: UTF8.self) } ?? "{}"
+                guard approve("MCP aracı çalıştırılsın mı?", "\(target.server) › \(target.tool)\n\(arguments.prefix(400))") else { return denied() }
+                return await mcp.call(name, input: input)
+            }
+            return .error("Bilinmeyen araç: \(name)")
         }
     }
 

@@ -33,11 +33,18 @@ final class SettingsWindowController: NSWindowController {
     private let wakeInstallButton = NSButton(title: "Hey Atlas'ı Kur", target: nil, action: nil)
     private let wakeLabel = NSTextField(wrappingLabelWithString: "")
     private let wakeRunner = ScriptRunner()
+    private let mcpLabel = NSTextField(wrappingLabelWithString: "")
+    var mcp: MCPManager? {
+        didSet {
+            mcp?.onStatus = { [weak self] text in self?.mcpLabel.stringValue = text }
+            mcpLabel.stringValue = mcp?.status ?? ""
+        }
+    }
 
     init(settings: Settings) {
         self.settings = settings
         let window = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 460, height: 880),
+            contentRect: NSRect(x: 0, y: 0, width: 460, height: 760),
             styleMask: [.titled, .closable],
             backing: .buffered, defer: false)
         window.title = "ATLAS Ayarları"
@@ -125,13 +132,19 @@ final class SettingsWindowController: NSWindowController {
         wakeRunner.onLine = { [weak self] line in self?.wakeLabel.stringValue = line }
         wakeRunner.onFinish = { [weak self] ok, last in self?.wakeFinished(ok: ok, last: last) }
 
+        mcpLabel.font = .systemFont(ofSize: 11)
+        mcpLabel.textColor = .secondaryLabelColor
+        let mcpButtons = NSStackView(views: [button("Ayar Dosyasını Aç", #selector(openMCP)), button("Yeniden Bağlan", #selector(reloadMCP))])
+        mcpButtons.spacing = 8
+
         let listenRow = NSStackView(views: [NSTextField(labelWithString: "Model:"), listenModelPopup])
         listenRow.spacing = 8
 
         let stack = NSStackView(views: [label("Adın"), nameField, label("Claude anahtarı"), keyField, keyState, actions, links, result,
                                         label("Ses"), voiceRow, voiceButtons, installLabel,
                                         label("Dinleme (Whisper)"), listenRow, launchCheckbox, briefingCheckbox, noiseCheckbox, listenInstallButton, listenLabel,
-                                        wakeCheckbox, wakeInstallButton, wakeLabel])
+                                        wakeCheckbox, wakeInstallButton, wakeLabel,
+                                        label("Uygulama bağlantıları (MCP, deneysel)"), mcpButtons, mcpLabel])
         stack.orientation = .vertical
         stack.alignment = .leading
         stack.spacing = 6
@@ -139,18 +152,33 @@ final class SettingsWindowController: NSWindowController {
         stack.setCustomSpacing(14, after: keyState)
         stack.setCustomSpacing(18, after: result)
         stack.setCustomSpacing(18, after: installLabel)
+        stack.setCustomSpacing(18, after: wakeLabel)
         stack.translatesAutoresizingMaskIntoConstraints = false
-        content.addSubview(stack)
+        // The settings grew taller than a 13" screen: they scroll.
+        let scroll = NSScrollView()
+        scroll.hasVerticalScroller = true
+        scroll.drawsBackground = false
+        scroll.translatesAutoresizingMaskIntoConstraints = false
+        let document = FlippedView()
+        document.translatesAutoresizingMaskIntoConstraints = false
+        scroll.documentView = document
+        document.addSubview(stack)
+        content.addSubview(scroll)
 
-        for field in [nameField, keyField, result, installLabel, listenLabel, wakeLabel] {
+        for field in [nameField, keyField, result, installLabel, listenLabel, wakeLabel, mcpLabel] {
             field.translatesAutoresizingMaskIntoConstraints = false
             field.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
         }
         NSLayoutConstraint.activate([
-            stack.topAnchor.constraint(equalTo: content.topAnchor, constant: 16),
-            stack.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 16),
-            stack.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -16),
-            stack.bottomAnchor.constraint(lessThanOrEqualTo: content.bottomAnchor, constant: -16),
+            scroll.topAnchor.constraint(equalTo: content.topAnchor),
+            scroll.bottomAnchor.constraint(equalTo: content.bottomAnchor),
+            scroll.leadingAnchor.constraint(equalTo: content.leadingAnchor),
+            scroll.trailingAnchor.constraint(equalTo: content.trailingAnchor),
+            document.widthAnchor.constraint(equalTo: scroll.contentView.widthAnchor),
+            stack.topAnchor.constraint(equalTo: document.topAnchor, constant: 16),
+            stack.leadingAnchor.constraint(equalTo: document.leadingAnchor, constant: 16),
+            stack.trailingAnchor.constraint(equalTo: document.trailingAnchor, constant: -16),
+            stack.bottomAnchor.constraint(equalTo: document.bottomAnchor, constant: -16),
         ])
     }
 
@@ -385,6 +413,22 @@ final class SettingsWindowController: NSWindowController {
         }
     }
 
+    @objc private func openMCP() {
+        guard let mcp else { return }
+        NSWorkspace.shared.open(mcp.ensureConfigFile())
+        mcpLabel.stringValue = "Dosyayı kaydettikten sonra “Yeniden Bağlan”a bas. Silme, gönderme, ödeme ve komut araçları sunulmaz; her çağrı onay ister."
+    }
+
+    @objc private func reloadMCP() {
+        guard let mcp else { return }
+        Task { await mcp.reload() }
+    }
+
     @objc private func openKeys() { NSWorkspace.shared.open(URL(string: "https://platform.claude.com/settings/keys")!) }
     @objc private func openBilling() { NSWorkspace.shared.open(URL(string: "https://platform.claude.com/settings/billing")!) }
+}
+
+/// Top-down coordinates so the settings start at the top of the scroll view.
+private final class FlippedView: NSView {
+    override var isFlipped: Bool { true }
 }

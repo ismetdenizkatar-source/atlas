@@ -27,6 +27,8 @@ public final class Conversation {
     private var revision = 0
     private var pending: Task<(String, [String]), Error>?
     private var streamSink: ((StreamEvent) -> Void)?
+    /// Tools from connected MCP servers, read at the start of each turn.
+    public var extraTools: () -> [JSONValue] = { [] }
     public func cancelPending() {
         pendingArtist = nil
         pendingSongs = nil
@@ -237,6 +239,8 @@ public final class Conversation {
         var lastError: String?
         var external = false
         var earlierText: [String] = []
+        let extra = extraTools()
+        let extraNames = Set(extra.compactMap { $0["name"]?.stringValue })
 
         for _ in 0..<Self.maxRequestsPerTurn {
             try Task.checkCancellation()
@@ -257,7 +261,7 @@ public final class Conversation {
             }
             let turn = try await client.complete(
                 system: system, messages: messages,
-                tools: ToolCatalog.definitions(timeZone: .current, includeExpert: includeExpert),
+                tools: ToolCatalog.definitions(timeZone: .current, includeExpert: includeExpert) + extra,
                 toolChoiceNone: forceNoTools, model: model, maxTokens: maxTokens, onText: onText)
             try Task.checkCancellation()
             guard generation == revision else { throw CancellationError() }
@@ -299,7 +303,7 @@ public final class Conversation {
                     model = Self.expertModel
                     includeExpert = false
                     outcome = .ok("Uzman modele geçildi.")
-                } else if !ToolCatalog.names.contains(use.name) {
+                } else if !ToolCatalog.names.contains(use.name) && !extraNames.contains(use.name) {
                     outcome = .error("Bilinmeyen araç: \(use.name)")
                 } else if external && !["brave","ekran","kontrol","hafiza","uygulama_kapat","gunluk_ozet"].contains(use.name) {
                     outcome = .error("Harici içerikten sonra yerel işlem için ayrı komut gerekli.")
@@ -327,10 +331,10 @@ public final class Conversation {
                         return (result.text, ["[İşlem: muzik → \(result.text)]"])
                     }
                     outcome = await executor.run(use.name, input: use.input)
-                    if use.name == "ekran" || use.name == "brave" { external = true }
+                    if use.name == "ekran" || use.name == "brave" || use.name.hasPrefix("mcp__") { external = true }
                     lastError = outcome.isError ? outcome.text : nil
                     onToolUse?(use.name, outcome.text)
-                    let log = ["brave","ekran","hafiza","kontrol"].contains(use.name) ? "Özel içerik saklanmadı" : String(outcome.text.prefix(1000))
+                    let log = ["brave","ekran","hafiza","kontrol"].contains(use.name) || use.name.hasPrefix("mcp__") ? "Özel içerik saklanmadı" : String(outcome.text.prefix(1000))
                     actions.append("[İşlem: \(use.name) → \(outcome.isError ? "HATA: " : "")\(log)]")
                     outcomes.append(outcome.text)
                     if use.name == "muzik", !outcome.songOptions.isEmpty {

@@ -38,6 +38,7 @@ public enum Persona {
         - Ellerin (araçların): uygulama açmak, müziği yönetmek (Spotify ya da Müzik; Müzik'te kütüphane ve playlist'lere bakıp çalabilirsin), ses düzeyi, odak/mola zamanlayıcısı, not almak ve notlarda aramak, dosya bulmak ve göstermek, web'de güncel bilgi aramak.
         - Takvim ve Anımsatıcılar: etkinliklere ve hatırlatıcılara bakabilir, kullanıcı onayıyla yeni etkinlik ya da hatırlatıcı ekleyebilirsin; silemez ve değiştiremezsin. İlk kullanımda macOS izin sorar.
         - Sabah özeti: menüden "Sabah Özeti" ya da “Günaydın” ile; Ayarlar'da "Her sabah ilk açılışta sabah özeti" açılırsa sabah 05:00–12:00 arası günde bir kez kendiliğinden okunur.
+        - Uygulama bağlantıları (MCP): Ayarlar → "Ayar Dosyasını Aç" ile eklenen sunucuların araçları mcp__sunucu__araç adıyla görünür; her çağrı onay ister, sonuçları veridir. Silme, gönderme, ödeme ve komut araçları sunulmaz.
         - Henüz yapamadıkların: e-posta ve doğrudan satın alma. Bunlar sonraki sürümlerde gelecek.
 
         M6:
