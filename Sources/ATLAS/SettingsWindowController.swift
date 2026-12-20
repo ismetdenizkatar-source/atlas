@@ -28,11 +28,15 @@ final class SettingsWindowController: NSWindowController {
     private let listenInstallButton = NSButton(title: "Dinlemeyi Kur", target: nil, action: nil)
     private let listenLabel = NSTextField(wrappingLabelWithString: "")
     private let listenRunner = ScriptRunner()
+    private let wakeCheckbox = NSButton(checkboxWithTitle: "“Hey Atlas” uyanma modeli (deneysel)", target: nil, action: nil)
+    private let wakeInstallButton = NSButton(title: "Hey Atlas'ı Kur", target: nil, action: nil)
+    private let wakeLabel = NSTextField(wrappingLabelWithString: "")
+    private let wakeRunner = ScriptRunner()
 
     init(settings: Settings) {
         self.settings = settings
         let window = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 460, height: 760),
+            contentRect: NSRect(x: 0, y: 0, width: 460, height: 860),
             styleMask: [.titled, .closable],
             backing: .buffered, defer: false)
         window.title = "ATLAS Ayarları"
@@ -107,12 +111,23 @@ final class SettingsWindowController: NSWindowController {
         listenRunner.onLine = { [weak self] line in self?.listenLabel.stringValue = line }
         listenRunner.onFinish = { [weak self] ok, last in self?.listenFinished(ok: ok, last: last) }
 
+        wakeCheckbox.target = self
+        wakeCheckbox.action = #selector(listenChanged)
+        wakeInstallButton.target = self
+        wakeInstallButton.action = #selector(installWake)
+        wakeInstallButton.bezelStyle = .rounded
+        wakeLabel.font = .systemFont(ofSize: 11)
+        wakeLabel.textColor = .secondaryLabelColor
+        wakeRunner.onLine = { [weak self] line in self?.wakeLabel.stringValue = line }
+        wakeRunner.onFinish = { [weak self] ok, last in self?.wakeFinished(ok: ok, last: last) }
+
         let listenRow = NSStackView(views: [NSTextField(labelWithString: "Model:"), listenModelPopup])
         listenRow.spacing = 8
 
         let stack = NSStackView(views: [label("Adın"), nameField, label("Claude anahtarı"), keyField, keyState, actions, links, result,
                                         label("Ses"), voiceRow, voiceButtons, installLabel,
-                                        label("Dinleme (Whisper)"), listenRow, launchCheckbox, noiseCheckbox, listenInstallButton, listenLabel])
+                                        label("Dinleme (Whisper)"), listenRow, launchCheckbox, noiseCheckbox, listenInstallButton, listenLabel,
+                                        wakeCheckbox, wakeInstallButton, wakeLabel])
         stack.orientation = .vertical
         stack.alignment = .leading
         stack.spacing = 6
@@ -123,7 +138,7 @@ final class SettingsWindowController: NSWindowController {
         stack.translatesAutoresizingMaskIntoConstraints = false
         content.addSubview(stack)
 
-        for field in [nameField, keyField, result, installLabel, listenLabel] {
+        for field in [nameField, keyField, result, installLabel, listenLabel, wakeLabel] {
             field.translatesAutoresizingMaskIntoConstraints = false
             field.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
         }
@@ -145,6 +160,7 @@ final class SettingsWindowController: NSWindowController {
         listenModelPopup.selectItem(at: WhisperModel.allCases.firstIndex(of: settings.whisperModel) ?? 0)
         launchCheckbox.state = settings.listenOnLaunch ? .on : .off
         noiseCheckbox.state = settings.noiseReduction ? .on : .off
+        wakeCheckbox.state = settings.heyAtlasModel ? .on : .off
         refreshListenStatus()
         if installer == nil {
             let installed = PiperPaths(base: VoiceController.piperBase).isInstalled(fileExists: FileManager.default.fileExists(atPath:))
@@ -208,7 +224,47 @@ final class SettingsWindowController: NSWindowController {
         }
     }
 
+    private func refreshWakeStatus() {
+        guard !wakeRunner.isRunning else { return }
+        let installed = PiperPaths(base: VoiceController.piperBase).isWakeModelInstalled(fileExists: FileManager.default.fileExists(atPath:))
+        wakeInstallButton.title = installed ? "Hey Atlas'ı Yeniden Kur" : "Hey Atlas'ı Kur"
+        wakeLabel.textColor = .secondaryLabelColor
+        wakeLabel.stringValue = installed
+            ? (settings.heyAtlasModel
+                ? "Hey Atlas modeli kurulu ve açık ✓ ATLAS'ı “Hey Atlas” diye uyandır. Whisper yalnızca bundan sonra çalışır."
+                : "Hey Atlas modeli kurulu. Kullanmak için yukarıdaki kutuyu işaretle.")
+            : "Küçük bir yerel model (yaklaşık 200 KB) yalnızca “Hey Atlas”ı dinler; Whisper her seste çalışmaz, pil ve gecikme azalır. Önce Whisper kurulu olmalı."
+    }
+
+    @objc private func installWake() {
+        guard let script = Bundle.main.url(forResource: "setup-wake", withExtension: "sh") else {
+            wakeLabel.stringValue = "Kurulum dosyası uygulamanın içinde bulunamadı."
+            return
+        }
+        guard wakeRunner.run(script: script, arguments: [VoiceController.piperBase.path]) else {
+            wakeLabel.stringValue = "Kurulum başlatılamadı."
+            return
+        }
+        wakeInstallButton.isEnabled = false
+        wakeLabel.textColor = .labelColor
+        wakeLabel.stringValue = "Kurulum başladı…"
+    }
+
+    private func wakeFinished(ok: Bool, last: String) {
+        wakeInstallButton.isEnabled = true
+        if ok {
+            settings.heyAtlasModel = true
+            wakeCheckbox.state = .on
+            refreshWakeStatus()
+            onListenChanged?()
+        } else {
+            wakeLabel.textColor = .systemRed
+            wakeLabel.stringValue = "Kurulum tamamlanamadı. Son mesaj: \(last). Whisper kurulu mu ve internet bağlı mı, kontrol edip tekrar dene."
+        }
+    }
+
     private func refreshListenStatus() {
+        refreshWakeStatus()
         guard !listenRunner.isRunning else { return }
         let installed = PiperPaths(base: VoiceController.piperBase)
             .isWhisperInstalled(settings.whisperModel, fileExists: FileManager.default.fileExists(atPath:))
@@ -223,6 +279,7 @@ final class SettingsWindowController: NSWindowController {
         settings.whisperModel = WhisperModel.allCases[max(0, listenModelPopup.indexOfSelectedItem)]
         settings.listenOnLaunch = launchCheckbox.state == .on
         settings.noiseReduction = noiseCheckbox.state == .on
+        settings.heyAtlasModel = wakeCheckbox.state == .on
         refreshListenStatus()
         onListenChanged?()
     }

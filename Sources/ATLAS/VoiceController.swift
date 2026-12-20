@@ -72,7 +72,7 @@ final class VoiceController {
             guard let self, self.listener === self.whisperListener else { return }
             if self.listeningMode, state == .receiving, !self.announced {
                 self.announced = true
-                self.chat.append("BİLGİ", "Mikrofondan sinyal geliyor. Yerel Whisper hazır. “Atlas” diye seslenebilirsin.")
+                self.chat.append("BİLGİ", "Mikrofondan sinyal geliyor. Yerel Whisper hazır. \(self.wakePhrase) diye seslenebilirsin.")
             }
             if !self.speaking { self.showInputState() }
         }
@@ -105,7 +105,7 @@ final class VoiceController {
         whisperListener.onRejected = { [weak self] in
             self?.voiceStage = nil
             if self?.whisperListener.musicWakeMode == true { self?.showInputState(); return }
-            self?.chat.setStatus(self?.waitingForWake == true ? "Dinliyorum · Net anlaşılmadı, “Atlas” de" : "Dinliyorum…")
+            self?.chat.setStatus(self?.waitingForWake == true ? "Dinliyorum · Net anlaşılmadı, " + (self?.wakePhrase ?? "“Atlas”") + " de" : "Dinliyorum…")
         }
         whisperListener.onTranscribing = { [weak self] in
             self?.voiceStage = "ses tanıma"
@@ -114,6 +114,7 @@ final class VoiceController {
     }
 
     var isActive: Bool { loop?.isRunning ?? false }
+    private var wakePhrase: String { whisper.wakeModelEnabled ? "“Hey Atlas”" : "“Atlas”" }
 
     private var diagnostic: String {
         if preparing { return "Dinleme hazırlanıyor. Mikrofon henüz doğrulanmadı." }
@@ -143,8 +144,8 @@ final class VoiceController {
             chat.setStatus("Dinliyorum · " + label)
             return
         }
-        if waitingForWake && musicPlaying { chat.setStatus("Dinliyorum · Müzik açık, “Atlas” de"); return }
-        chat.setStatus(waitingForWake ? "Dinliyorum · “Atlas” de" : "Dinliyorum…")
+        if waitingForWake && musicPlaying { chat.setStatus("Dinliyorum · Müzik açık, \(wakePhrase) de"); return }
+        chat.setStatus(waitingForWake ? "Dinliyorum · \(wakePhrase) de" : "Dinliyorum…")
     }
 
     /// ⌥Space and the mic button: start a conversation, or stop whatever is running.
