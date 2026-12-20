@@ -159,9 +159,9 @@ extension VoiceLoopTests {
         let loop = makeLoop(FakeListener(["Detaylı anlat", nil]), speaker, reply: { _ in answer })
         await loop.runConversation(firstCommand: "Hava nasıl?")
         XCTAssertTrue(events.contains(.replied(answer)))
-        XCTAssertEqual(speaker.spoken, ["İstanbul'da hava açık. Yağış beklenmiyor.", answer])
+        XCTAssertEqual(speaker.spoken, [answer, answer])
         let sentence = String(repeating: "kelime ", count: 100) + "bitti."
-        XCTAssertEqual(SpeechText.spokenReply(sentence + " Sonraki cümle.", request: "nasıl"), sentence)
+        XCTAssertEqual(SpeechText.spokenReply(sentence + " Sonraki cümle.", request: "nasıl"), sentence + " " + SpeechText.moreOnScreen)
         XCTAssertEqual(SpeechText.spokenReply(sentence, request: "Uzunca bir cümle kur."), sentence)
     }
 

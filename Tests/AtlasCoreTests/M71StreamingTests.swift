@@ -106,12 +106,13 @@ final class StreamingClientTests: XCTestCase {
 final class DeltaBox { var items: [String] = [] }
 
 final class StreamedSpeechTests: XCTestCase {
-    func testSpeaksFirstTwoShortSentencesThenNothingMore() {
-        var speech = StreamedSpeech(request: "nasılsın")
-        XCTAssertEqual(speech.accept("İyiyim, teşekkürler."), "İyiyim, teşekkürler.")
-        XCTAssertEqual(speech.accept("Sen nasılsın?"), "Sen nasılsın?")
-        XCTAssertNil(speech.accept("Bugün çok güzel bir gün."))
-        XCTAssertEqual(speech.remainder(for: "İyiyim, teşekkürler. Sen nasılsın? Bugün çok güzel bir gün."), "")
+    func testSpeaksUpToTheBudgetThenPointsToTheScreen() {
+        let long = String(repeating: "haber ", count: 50) + "bitti."
+        var speech = StreamedSpeech(request: "haberler")
+        XCTAssertEqual(speech.accept("İşte bugünün haberleri."), "İşte bugünün haberleri.")
+        XCTAssertEqual(speech.accept(long), long)
+        XCTAssertNil(speech.accept(long))
+        XCTAssertEqual(speech.remainder(for: "İşte bugünün haberleri. \(long) \(long)"), SpeechText.moreOnScreen)
     }
 
     func testRemainderIsTheUnstreamedTail() {
@@ -175,7 +176,7 @@ final class VoiceLoopStreamingTests: XCTestCase {
             return "İyiyim. Sen nasılsın? Ben buradayım."
         }
         await loop.runConversation(firstCommand: "nasılsın")
-        XCTAssertEqual(speaker.spoken, ["İyiyim.", "Sen nasılsın?"])
+        XCTAssertEqual(speaker.spoken, ["İyiyim.", "Sen nasılsın?", "Ben buradayım."])
         XCTAssertTrue(events.contains(.replied("İyiyim. Sen nasılsın? Ben buradayım.")))
     }
 
