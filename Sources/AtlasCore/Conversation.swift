@@ -301,7 +301,7 @@ public final class Conversation {
                     outcome = .ok("Uzman modele geçildi.")
                 } else if !ToolCatalog.names.contains(use.name) {
                     outcome = .error("Bilinmeyen araç: \(use.name)")
-                } else if external && !["brave","ekran","kontrol","hafiza","uygulama_kapat"].contains(use.name) {
+                } else if external && !["brave","ekran","kontrol","hafiza","uygulama_kapat","gunluk_ozet"].contains(use.name) {
                     outcome = .error("Harici içerikten sonra yerel işlem için ayrı komut gerekli.")
                     lastError = outcome.text
                 } else if calls >= Self.maxToolCalls {

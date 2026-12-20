@@ -20,6 +20,7 @@ final class MacToolExecutor: ToolExecutor, SessionContext, MusicAccessStatus, Me
     private var cancelled = false
 
     let notes: NoteStore
+    let agendaStore = AgendaStore()
     private let timers = TimerBook()
     private var timer: Timer?
 
@@ -60,6 +61,7 @@ final class MacToolExecutor: ToolExecutor, SessionContext, MusicAccessStatus, Me
         case "notlarda_ara": return searchNotes(input)
         case "dosya_bul": return await findFiles(input)
         case "dosya_goster": return show(input)
+        case "takvim", "hatirlatici", "gunluk_ozet": return await agenda(name, input: input)
         default: return .error("Bilinmeyen araç: \(name)")
         }
     }
@@ -615,7 +617,7 @@ extension MacToolExecutor {
         }
     }
 
-    private func approve(_ title:String,_ detail:String, preview:NSImage? = nil) -> Bool {
+    func approve(_ title:String,_ detail:String, preview:NSImage? = nil) -> Bool {
         guard !cancelled, !Task.isCancelled else { return false }
         let alert = NSAlert()
         alert.messageText = title
@@ -632,7 +634,7 @@ extension MacToolExecutor {
         return alert.runModal() == .alertSecondButtonReturn && !Task.isCancelled
     }
 
-    private func denied() -> ToolOutcome {
+    func denied() -> ToolOutcome {
         cancelled = true
         return .error("İşlem iptal edildi.")
     }

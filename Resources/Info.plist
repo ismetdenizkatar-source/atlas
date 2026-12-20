@@ -17,7 +17,7 @@
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>
-	<string>2.0.0-m7.3</string>
+	<string>2.0.0-m7.4</string>
 	<key>CFBundleVersion</key>
 	<string>300</string>
 	<key>LSMinimumSystemVersion</key>
@@ -30,6 +30,14 @@
 	<true/>
 	<key>NSPrincipalClass</key>
 	<string>NSApplication</string>
+	<key>NSCalendarsUsageDescription</key>
+	<string>ATLAS, istediğinde takvim etkinliklerini okur ve onayınla yeni etkinlik ekler.</string>
+	<key>NSCalendarsFullAccessUsageDescription</key>
+	<string>ATLAS, istediğinde takvim etkinliklerini okur ve onayınla yeni etkinlik ekler.</string>
+	<key>NSRemindersUsageDescription</key>
+	<string>ATLAS, istediğinde hatırlatıcılarını okur ve onayınla yeni hatırlatıcı ekler.</string>
+	<key>NSRemindersFullAccessUsageDescription</key>
+	<string>ATLAS, istediğinde hatırlatıcılarını okur ve onayınla yeni hatırlatıcı ekler.</string>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>ATLAS seninle konuşabilmek için mikrofonu kullanır. Ses kaydı dosyaya yazılmaz.</string>
 	<key>NSSpeechRecognitionUsageDescription</key>
