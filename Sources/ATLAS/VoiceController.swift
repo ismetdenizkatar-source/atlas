@@ -38,6 +38,7 @@ final class VoiceController {
         didSet { whisperListener.waitingForWake = waitingForWake }
     }
     private var preparing = false
+    private var wakeModelSilentNoted = false
     private var sessionID = 0
     private var loop: VoiceLoop?
     private var listener: Listener?
@@ -106,6 +107,17 @@ final class VoiceController {
             self?.voiceStage = nil
             if self?.whisperListener.musicWakeMode == true { self?.showInputState(); return }
             self?.chat.setStatus(self?.waitingForWake == true ? "Dinliyorum · Net anlaşılmadı, " + (self?.wakePhrase ?? "“Atlas”") + " de" : "Dinliyorum…")
+        }
+        whisperListener.onWakeScore = { [weak self] score in
+            guard let self else { return }
+            guard let score else {
+                if !self.wakeModelSilentNoted {
+                    self.wakeModelSilentNoted = true
+                    self.chat.append("BİLGİ", "Hey Atlas modeli yanıt vermiyor, şimdilik Whisper ile “Atlas” dinliyorum. Ayarlar → Hey Atlas'ı Yeniden Kur ile düzeltebilirsin.")
+                }
+                return
+            }
+            if WakeGate.decide(score) == .reject { self.chat.setStatus("Dinliyorum · " + WakeGate.label(score)) }
         }
         whisperListener.onTranscribing = { [weak self] in
             self?.voiceStage = "ses tanıma"

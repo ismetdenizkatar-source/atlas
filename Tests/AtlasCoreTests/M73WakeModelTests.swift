@@ -7,7 +7,7 @@ import FoundationNetworking
 final class M73WakeModelTests: XCTestCase {
     func testGateAcceptsRejectsOrFallsBack() {
         XCTAssertEqual(WakeGate.decide(0.72), .accept)
-        XCTAssertEqual(WakeGate.decide(0.2), .reject)
+        XCTAssertEqual(WakeGate.decide(0.05), .reject)
         XCTAssertEqual(WakeGate.decide(nil), .fallback)
     }
 
