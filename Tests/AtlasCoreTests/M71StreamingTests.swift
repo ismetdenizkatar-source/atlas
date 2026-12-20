@@ -107,7 +107,7 @@ final class DeltaBox { var items: [String] = [] }
 
 final class StreamedSpeechTests: XCTestCase {
     func testSpeaksUpToTheBudgetThenPointsToTheScreen() {
-        let long = String(repeating: "haber ", count: 50) + "bitti."
+        let long = String(repeating: "haber ", count: 100) + "bitti."
         var speech = StreamedSpeech(request: "haberler")
         XCTAssertEqual(speech.accept("İşte bugünün haberleri."), "İşte bugünün haberleri.")
         XCTAssertEqual(speech.accept(long), long)

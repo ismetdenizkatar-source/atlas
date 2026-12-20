@@ -24,30 +24,42 @@ public enum SpeechText {
         return collapse(joined)
     }
 
-    /// Keep the original answer in chat. Only shorten the audio.
+    /// About a minute of speech. Longer answers are read up to a sentence boundary, then point to the screen.
+    public static let spokenBudget = 700
+    public static let moreOnScreen = "Devamı ekranda."
+
+    /// Keep the original answer in chat. Only shorten the audio, and never mid-sentence.
     public static func spokenReply(_ reply: String, request: String) -> String {
         let text = forSpeech(reply)
         if wantsDetail(request) { return text }
-        // Read the first sentence in full, even if it is longer than the
-        // usual preview budget. Never cut the speaker off mid-sentence.
-        var first: String?
+        var spoken = ""
         var words: [Substring] = []
         for word in text.split(separator: " ") {
             words.append(word)
             guard let last = word.last, ".!?…".contains(last) else { continue }
-            let spoken = words.joined(separator: " ")
-            if let first { return spoken.count <= 160 ? spoken : first }
-            if spoken.count >= 160 { return spoken }
-            first = spoken
+            let sentence = words.joined(separator: " ")
+            words = []
+            if spoken.isEmpty { spoken = sentence; continue }
+            guard spoken.count + 1 + sentence.count <= spokenBudget else { return spoken + " " + moreOnScreen }
+            spoken += " " + sentence
         }
-        if let first, text.count > 160 { return first }
-        return text
+        guard !words.isEmpty else { return spoken }
+        let tail = words.joined(separator: " ")
+        if spoken.isEmpty { return tail }
+        return spoken.count + 1 + tail.count <= spokenBudget ? spoken + " " + tail : spoken + " " + moreOnScreen
+    }
+
+    /// A reply cut by the token limit ends at its last full sentence instead of mid-word.
+    public static func completeSentences(_ text: String) -> String {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let end = trimmed.lastIndex(where: { ".!?…".contains($0) }) else { return trimmed + "…" }
+        return String(trimmed[...end])
     }
 
     /// The user asked for the whole answer out loud, not the short spoken preview.
     public static func wantsDetail(_ request: String) -> Bool {
         let query = WakeWord.fold(request)
-        return ["ayrıntılı", "detaylı", "uzun anlat", "uzunca", "uzun bir cümle", "tamamını oku", "sesli oku", "baştan sona", "tek tek anlat"].contains(where: { query.contains($0) })
+        return ["ayrıntılı", "detaylı", "uzun anlat", "uzunca", "uzun bir cümle", "tamamını oku", "sesli oku", "baştan sona", "tek tek anlat", "devam et", "devam edebilirsin", "konuşmaya devam", "anlatmaya devam"].contains(where: { query.contains($0) })
     }
 
     public static func chunks(_ text: String, maxLength: Int = 220) -> [String] {

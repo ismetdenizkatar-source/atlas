@@ -7,8 +7,8 @@ public final class Conversation {
 
     public nonisolated static let maxCharacters = 12_000
     public nonisolated static let historyMessages = 20 // 10 user/assistant pairs
-    public nonisolated static let maxTokens = 1500
-    public nonisolated static let spokenMaxTokens = 1024
+    public nonisolated static let maxTokens = 3000
+    public nonisolated static let spokenMaxTokens = 2500
     public nonisolated static let looksLikeKeyMessage = "API anahtarını sohbete yazma. Ayarlar'a yapıştır."
     public nonisolated static let tooLongMessage = "Mesaj çok uzun. Daha kısa parçalar hâlinde gönder."
 
@@ -282,7 +282,8 @@ public final class Conversation {
                 if let lastError { return (lastError, actions) }
                 if let verified = outcomes.last, verified.hasPrefix("Çalıyor: ") || verified == "Duraklatıldı." { return (verified,actions) }
                 // A final turn can come back empty after tools ran; fall back to what was already said or done.
-                for candidate in [turn.text, earlierText.joined(separator: " "), outcomes.joined(separator: " ")] {
+                let finalText = turn.stopReason == "max_tokens" ? SpeechText.completeSentences(turn.text) : turn.text
+                for candidate in [finalText, earlierText.joined(separator: " "), outcomes.joined(separator: " ")] {
                     let trimmed = candidate.trimmingCharacters(in: .whitespacesAndNewlines)
                     if !trimmed.isEmpty {
                         let safe = M6.checked(trimmed, request: window.last?.text ?? "", actions: actions.filter { $0.hasPrefix("[İşlem:") }, links: sources)
