@@ -191,6 +191,20 @@ public enum WhisperRequest {
         return request
     }
 
+    /// Scores a clip with the local "Hey Atlas" wake-word model (127.0.0.1 only).
+    public static func wake(wav: Data, port: Int) -> URLRequest {
+        var request = URLRequest(url: URL(string: "http://127.0.0.1:\(port)/wake")!)
+        request.httpMethod = "POST"
+        request.setValue("audio/wav", forHTTPHeaderField: "content-type")
+        request.timeoutInterval = 2
+        request.httpBody = wav
+        return request
+    }
+
+    public static func parseScore(_ data: Data) -> Double? {
+        (try? JSONDecoder().decode(JSONValue.self, from: data))?["score"]?.doubleValue
+    }
+
     public static func parse(_ data: Data) -> String? {
         (try? JSONDecoder().decode(JSONValue.self, from: data))?["text"]?.stringValue?
             .trimmingCharacters(in: .whitespacesAndNewlines)
@@ -206,6 +220,25 @@ extension PiperPaths {
 
     public func isWhisperInstalled(_ model: WhisperModel, fileExists: (String) -> Bool) -> Bool {
         fileExists(python.path) && fileExists(whisperMarker(model).path)
+    }
+
+    public var wakeModel: URL { base.appendingPathComponent("wake/hey_atlas.onnx") }
+    public var wakeMarker: URL { base.appendingPathComponent("wake.ok") }
+
+    public func isWakeModelInstalled(fileExists: (String) -> Bool) -> Bool {
+        fileExists(python.path) && fileExists(wakeModel.path) && fileExists(wakeMarker.path)
+    }
+}
+
+/// The small "Hey Atlas" model decides whether a sound is worth sending to Whisper at all.
+public enum WakeGate: Equatable {
+    case accept, reject, fallback
+    public static let threshold = 0.5
+
+    /// nil means the model could not answer: let Whisper decide, as before.
+    public static func decide(_ score: Double?) -> WakeGate {
+        guard let score else { return .fallback }
+        return score >= threshold ? .accept : .reject
     }
 }
 

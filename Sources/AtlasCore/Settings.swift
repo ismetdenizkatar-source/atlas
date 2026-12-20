@@ -47,6 +47,12 @@ public final class Settings {
         set { defaults.set(newValue, forKey: "noiseReduction") }
     }
 
+    /// Wake with the small local "Hey Atlas" model instead of running Whisper on every sound. Experimental.
+    public var heyAtlasModel: Bool {
+        get { defaults.object(forKey: "heyAtlasModel") as? Bool ?? false }
+        set { defaults.set(newValue, forKey: "heyAtlasModel") }
+    }
+
     public var apiKey: String? { secrets.read() }
     public var hasKey: Bool { !(apiKey ?? "").isEmpty }
 

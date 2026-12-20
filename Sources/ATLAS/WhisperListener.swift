@@ -9,6 +9,7 @@ final class WhisperServer {
     private let session = URLSession(configuration: .ephemeral)
     private var process: Process?
     private var runningModel: WhisperModel?
+    private var runningWake = false
 
     init(paths: PiperPaths, settings: Settings) {
         self.paths = paths
@@ -16,10 +17,13 @@ final class WhisperServer {
     }
 
     var isInstalled: Bool { paths.isWhisperInstalled(settings.whisperModel, fileExists: FileManager.default.fileExists(atPath:)) }
+    /// The "Hey Atlas" model is installed and switched on in Ayarlar.
+    var wakeModelEnabled: Bool { settings.heyAtlasModel && paths.isWakeModelInstalled(fileExists: FileManager.default.fileExists(atPath:)) }
 
     func ensureRunning() async -> Bool {
         guard isInstalled else { return false }
-        if let process, process.isRunning, runningModel == settings.whisperModel { return true }
+        let wake = paths.isWakeModelInstalled(fileExists: FileManager.default.fileExists(atPath:))
+        if let process, process.isRunning, runningModel == settings.whisperModel, runningWake == wake { return true }
         shutdown()
         if await healthy() { return true }
 
@@ -27,7 +31,7 @@ final class WhisperServer {
         let model = settings.whisperModel
         let server = Process()
         server.executableURL = paths.python
-        server.arguments = [script.path, model.repo, "\(WhisperRequest.port)"]
+        server.arguments = [script.path, model.repo, "\(WhisperRequest.port)"] + (wake ? [paths.wakeModel.path] : [])
         var environment = ProcessInfo.processInfo.environment
         environment["HF_HOME"] = paths.hfHome.path
         environment["HF_HUB_OFFLINE"] = "1"
@@ -37,6 +41,7 @@ final class WhisperServer {
         do { try server.run() } catch { return false }
         process = server
         runningModel = model
+        runningWake = wake
 
         for _ in 0..<180 { // the model takes a few seconds to load
             if await healthy() { return true }
@@ -69,6 +74,14 @@ final class WhisperServer {
         if let process, process.isRunning { process.terminate() }
         process = nil
         runningModel = nil
+        runningWake = false
+    }
+
+    /// Peak "Hey Atlas" score for a clip; nil when the model cannot answer (Whisper then decides).
+    func wakeScore(_ wav: Data) async -> Double? {
+        guard let result = try? await session.data(for: WhisperRequest.wake(wav: wav, port: WhisperRequest.port)),
+              (result.1 as? HTTPURLResponse)?.statusCode == 200 else { return nil }
+        return WhisperRequest.parseScore(result.0)
     }
 
     private func healthy() async -> Bool {
@@ -163,13 +176,21 @@ final class WhisperListener: Listener {
             let remaining = timeout - Date().timeIntervalSince(started)
             let interrupted = interruption.pending
             let musicOnly = musicWakeMode
-            previewEnabled = !interrupted && waitingForWake
+            let gated = waitingForWake && !interrupted && server.wakeModelEnabled
+            previewEnabled = !interrupted && waitingForWake && !gated
             guard remaining > 0, let audio = await capture(timeout: remaining),
                   current == generation, !Task.isCancelled else { return nil }
             if let text = injected {
                 injected = nil
                 cancelPreview()
                 return text
+            }
+            if gated {
+                // Only a clip the "Hey Atlas" model accepts is worth a Whisper pass.
+                let wav = WAVEncoder.pcm16(samples: audio, sampleRate: Int(Self.sampleRate))
+                let verdict = WakeGate.decide(await server.wakeScore(wav))
+                guard current == generation, !Task.isCancelled else { return nil }
+                if verdict == .reject { onRejected?(); continue }
             }
             onTranscribing?()
             let decoded: String?

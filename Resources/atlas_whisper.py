@@ -11,7 +11,23 @@ import mlx_whisper
 
 MODEL = sys.argv[1]
 PORT = int(sys.argv[2])
+WAKE_MODEL = sys.argv[3] if len(sys.argv) > 3 else ""
 LOCK = threading.Lock()
+WAKE_LOCK = threading.Lock()
+_wake = None
+
+
+def wake_score(audio: np.ndarray) -> float:
+    """Peak "Hey Atlas" score of a clip from the local openWakeWord model (loaded on first use)."""
+    global _wake
+    with WAKE_LOCK:
+        if _wake is None:
+            from openwakeword.model import Model
+            _wake = Model(wakeword_models=[WAKE_MODEL], inference_framework="onnx")
+        _wake.reset()
+        pcm = (np.clip(audio, -1.0, 1.0) * 32767).astype(np.int16)
+        frames = _wake.predict_clip(pcm, padding=1, chunk_size=1280)
+    return float(max((max(frame.values()) for frame in frames if frame), default=0.0))
 
 
 def to_audio(raw: bytes) -> np.ndarray:
@@ -78,6 +94,18 @@ class Handler(BaseHTTPRequestHandler):
             self._send(404, {"error": "not found"})
 
     def do_POST(self) -> None:
+        if self.path == "/wake":
+            if not WAKE_MODEL:
+                self._send(503, {"error": "wake model not installed"})
+                return
+            try:
+                length = int(self.headers.get("Content-Length", "0"))
+                self._send(200, {"score": wake_score(to_audio(self.rfile.read(length)))})
+            except (BrokenPipeError, ConnectionResetError):
+                return
+            except Exception as error:
+                self._send(500, {"error": str(error)})
+            return
         if self.path != "/transcribe":
             self._send(404, {"error": "not found"})
             return
