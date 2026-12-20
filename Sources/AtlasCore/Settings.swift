@@ -53,6 +53,17 @@ public final class Settings {
         set { defaults.set(newValue, forKey: "heyAtlasModel") }
     }
 
+    /// Read the morning briefing by itself once a day (05:00–12:00) at launch or wake.
+    public var morningBriefing: Bool {
+        get { defaults.object(forKey: "morningBriefing") as? Bool ?? false }
+        set { defaults.set(newValue, forKey: "morningBriefing") }
+    }
+
+    public var lastBriefingDay: String? {
+        get { defaults.string(forKey: "lastBriefingDay") }
+        set { defaults.set(newValue, forKey: "lastBriefingDay") }
+    }
+
     public var apiKey: String? { secrets.read() }
     public var hasKey: Bool { !(apiKey ?? "").isEmpty }
 

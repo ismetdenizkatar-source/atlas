@@ -24,6 +24,7 @@ final class SettingsWindowController: NSWindowController {
     private var lastInstallLine = ""
     private let listenModelPopup = NSPopUpButton()
     private let launchCheckbox = NSButton(checkboxWithTitle: "ATLAS açılınca dinlemeye başla", target: nil, action: nil)
+    private let briefingCheckbox = NSButton(checkboxWithTitle: "Her sabah ilk açılışta sabah özeti oku", target: nil, action: nil)
     private let noiseCheckbox = NSButton(checkboxWithTitle: "Gürültü ve yankı engelleme (deneysel)", target: nil, action: nil)
     private let listenInstallButton = NSButton(title: "Dinlemeyi Kur", target: nil, action: nil)
     private let listenLabel = NSTextField(wrappingLabelWithString: "")
@@ -36,7 +37,7 @@ final class SettingsWindowController: NSWindowController {
     init(settings: Settings) {
         self.settings = settings
         let window = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 460, height: 860),
+            contentRect: NSRect(x: 0, y: 0, width: 460, height: 880),
             styleMask: [.titled, .closable],
             backing: .buffered, defer: false)
         window.title = "ATLAS Ayarları"
@@ -100,6 +101,9 @@ final class SettingsWindowController: NSWindowController {
         listenModelPopup.action = #selector(listenChanged)
         launchCheckbox.target = self
         launchCheckbox.action = #selector(listenChanged)
+        briefingCheckbox.target = self
+        briefingCheckbox.action = #selector(listenChanged)
+        briefingCheckbox.toolTip = "05:00–12:00 arasında, günde bir kez: takvim, hatırlatıcılar ve kısa bir selam."
         noiseCheckbox.target = self
         noiseCheckbox.action = #selector(listenChanged)
         noiseCheckbox.toolTip = "Apple'ın FaceTime'daki yankı engelleme ve gürültü bastırmasını açar. Bazı mikrofonlarda sesi kısabilir; sorun olursa kapat. Dinleme yeniden başlayınca geçerli olur."
@@ -126,7 +130,7 @@ final class SettingsWindowController: NSWindowController {
 
         let stack = NSStackView(views: [label("Adın"), nameField, label("Claude anahtarı"), keyField, keyState, actions, links, result,
                                         label("Ses"), voiceRow, voiceButtons, installLabel,
-                                        label("Dinleme (Whisper)"), listenRow, launchCheckbox, noiseCheckbox, listenInstallButton, listenLabel,
+                                        label("Dinleme (Whisper)"), listenRow, launchCheckbox, briefingCheckbox, noiseCheckbox, listenInstallButton, listenLabel,
                                         wakeCheckbox, wakeInstallButton, wakeLabel])
         stack.orientation = .vertical
         stack.alignment = .leading
@@ -160,6 +164,7 @@ final class SettingsWindowController: NSWindowController {
         listenModelPopup.selectItem(at: WhisperModel.allCases.firstIndex(of: settings.whisperModel) ?? 0)
         launchCheckbox.state = settings.listenOnLaunch ? .on : .off
         noiseCheckbox.state = settings.noiseReduction ? .on : .off
+        briefingCheckbox.state = settings.morningBriefing ? .on : .off
         wakeCheckbox.state = settings.heyAtlasModel ? .on : .off
         refreshListenStatus()
         if installer == nil {
@@ -279,6 +284,7 @@ final class SettingsWindowController: NSWindowController {
         settings.whisperModel = WhisperModel.allCases[max(0, listenModelPopup.indexOfSelectedItem)]
         settings.listenOnLaunch = launchCheckbox.state == .on
         settings.noiseReduction = noiseCheckbox.state == .on
+        settings.morningBriefing = briefingCheckbox.state == .on
         settings.heyAtlasModel = wakeCheckbox.state == .on
         refreshListenStatus()
         onListenChanged?()

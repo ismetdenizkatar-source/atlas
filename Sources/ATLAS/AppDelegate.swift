@@ -55,6 +55,27 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         rebuildConversation()
         if settings.hasKey { openChat() } else { openSettings() }
         if settings.listenOnLaunch { voice.autoStart() }
+        NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(didWake),
+            name: NSWorkspace.didWakeNotification, object: nil)
+        scheduleBriefingCheck(after: 8)
+    }
+
+    @objc private func didWake() { scheduleBriefingCheck(after: 10) }
+
+    /// The automatic morning briefing: once a day between 05:00 and 12:00, if switched on in Ayarlar.
+    private func scheduleBriefingCheck(after seconds: Double) {
+        Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000))
+            guard let self, self.settings.morningBriefing, self.settings.hasKey,
+                  Agenda.briefingDue(now: Date(), lastDay: self.settings.lastBriefingDay, timeZone: .current) else { return }
+            self.settings.lastBriefingDay = Agenda.dayKey(Date(), timeZone: .current)
+            self.voice.briefing()
+        }
+    }
+
+    @objc func morningBriefing() {
+        openChat()
+        voice.briefing()
     }
 
     @objc private func musicChanged(_ notification: Notification) {
@@ -93,6 +114,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let listening = item("Dinleme Modu (\"Atlas\")", #selector(toggleListening), "")
         listeningItem = listening
         menu.addItem(listening)
+        menu.addItem(item("Sabah Özeti", #selector(morningBriefing), ""))
         menu.addItem(.separator())
         menu.addItem(item("Hafıza…", #selector(openMemory), ""))
         menu.addItem(item("Ayarlar…", #selector(openSettings), ","))

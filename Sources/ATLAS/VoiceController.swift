@@ -172,6 +172,23 @@ final class VoiceController {
         }
     }
 
+    static let briefingCommand = "Sabah özetimi ver"
+
+    /// Reads the morning briefing: through the wake loop when it is waiting, otherwise as a one-off conversation.
+    func briefing() {
+        if isActive {
+            if listeningMode, listener === whisperListener, waitingForWake {
+                whisperListener.inject("Atlas, " + Self.briefingCommand)
+            }
+            return
+        }
+        Task {
+            guard let loop = await prepare() else { return }
+            await loop.runConversation(firstCommand: Self.briefingCommand)
+            finished()
+        }
+    }
+
     func toggleListeningMode() {
         if isActive {
             stopAll()
