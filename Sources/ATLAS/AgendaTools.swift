@@ -72,7 +72,7 @@ extension MacToolExecutor {
             let events = await agendaStore.events(from: today.start, to: today.end)
             let reminders = await agendaStore.reminders(until: today.end)
             if events == nil && reminders == nil { return .error(AgendaStore.calendarDenied) }
-            var text = Agenda.describe(events: events ?? [], reminders: reminders ?? [], timeZone: zone)
+            var text = Agenda.describe(events: events ?? [], reminders: reminders ?? [], timeZone: zone, now: now)
             if events == nil { text += "\n" + AgendaStore.calendarDenied }
             if reminders == nil { text += "\n" + AgendaStore.remindersDenied }
             return .ok(text)
@@ -100,7 +100,7 @@ extension MacToolExecutor {
         case ("hatirlatici", "listele"):
             let today = Agenda.range("bugun", now: now, timeZone: zone)
             guard let reminders = await agendaStore.reminders(until: today.end) else { return .error(AgendaStore.remindersDenied) }
-            return .ok(Agenda.describe(events: [], reminders: reminders, timeZone: zone))
+            return .ok(Agenda.describe(events: [], reminders: reminders, timeZone: zone, now: now))
         case ("hatirlatici", "ekle"):
             guard let title = ToolArgs.string(input, "baslik") else { return .error("Hatırlatıcı için metin gerekli.") }
             var due: Date?

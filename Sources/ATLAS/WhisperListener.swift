@@ -104,6 +104,8 @@ final class WhisperListener: Listener {
     var onTranscribing: (() -> Void)?
     /// Reads the "Gürültü engelleme" setting each time the microphone is opened.
     var noiseReduction: () -> Bool = { false }
+    /// The "Hey Atlas" model's verdict on each clip (nil: it did not answer).
+    var onWakeScore: ((Double?) -> Void)?
     private var processingFailed = false
     private var processingActive = false
 
@@ -188,9 +190,11 @@ final class WhisperListener: Listener {
             if gated {
                 // Only a clip the "Hey Atlas" model accepts is worth a Whisper pass.
                 let wav = WAVEncoder.pcm16(samples: audio, sampleRate: Int(Self.sampleRate))
-                let verdict = WakeGate.decide(await server.wakeScore(wav))
+                let score = await server.wakeScore(wav)
+                let verdict = WakeGate.decide(score)
                 guard current == generation, !Task.isCancelled else { return nil }
-                if verdict == .reject { onRejected?(); continue }
+                if verdict == .reject { onRejected?(); onWakeScore?(score); continue }
+                onWakeScore?(score)
             }
             onTranscribing?()
             let decoded: String?

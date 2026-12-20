@@ -233,7 +233,14 @@ extension PiperPaths {
 /// The small "Hey Atlas" model decides whether a sound is worth sending to Whisper at all.
 public enum WakeGate: Equatable {
     case accept, reject, fallback
-    public static let threshold = 0.5
+    /// Low on purpose: the model was trained on English voices and scores Turkish "Hey Atlas" low.
+    /// Plain speech and noise still score near zero, so Whisper is skipped for those.
+    public static let threshold = 0.15
+
+    public static func label(_ score: Double) -> String {
+        func comma(_ value: Double) -> String { String(format: "%.2f", value).replacingOccurrences(of: ".", with: ",") }
+        return "Hey Atlas puanı \(comma(score)) (eşik \(comma(threshold)))"
+    }
 
     /// nil means the model could not answer: let Whisper decide, as before.
     public static func decide(_ score: Double?) -> WakeGate {
