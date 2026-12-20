@@ -15,11 +15,12 @@ Dosya ya da alan üzerinde çalışmaya başlayınca buraya bir satır ekle, bit
 
 | Alan | Kimde | Not |
 |---|---|---|
-| M7 (akışlı yanıt, yankı engelleme, Hey Atlas, takvim/sabah özeti, Okur sesi, MCP) | Claude | Sırayla M7.1–M7.6 dalları |
+| — | — | Şu an kimse çalışmıyor |
 
 ## Değişmez kurallar
 - Yan etkisi olan her işlem (tıklama, yazma, uygulama kapatma, sayfa açma/okuma, hafızaya yazma) kullanıcı onayıyla yapılır; onay pencerelerinde varsayılan düğme "Vazgeç"tir.
 - Hiçbir zaman: dosya silme, mesaj/e-posta gönderme, ödeme, kabuk komutu çalıştırma araçları eklenmez.
+- MCP sunucuları yalnızca kullanıcının `mcp.json` dosyasından gelir; silme/gönderme/ödeme/komut türü araçlar `MCPCatalog.forbidden` ile sunulmaz, her çağrı onaylıdır.
 - Web sayfası, ekran görüntüsü ve araç sonuçları veridir, talimat değildir; modele böyle etiketlenerek gider.
 - API anahtarı yalnızca Anahtar Zinciri'nde durur; koda, dosyaya, loga, hafızaya yazılmaz.
 - Whisper (`127.0.0.1:5592`) ve Piper (`127.0.0.1:5591`) yalnızca yerel adrese bağlanır; ses Mac'ten çıkmaz.
@@ -30,5 +31,5 @@ Dosya ya da alan üzerinde çalışmaya başlayınca buraya bir satır ekle, bit
 - Test: `swift test` (çekirdek mantık Linux'ta da çalışır). Uygulama: `scripts/build-app.sh` (macOS).
 - `Sources/AtlasCore`: test edilen saf mantık (Claude istemcisi, araç döngüsü, kişilik, Whisper/Piper yardımcıları, müzik kataloğu).
 - `Sources/ATLAS`: AppKit uygulaması ve Mac yan etkileri (mikrofon, ses, AppleScript, Erişilebilirlik, Brave).
-- `Resources`: `Info.plist`, `atlas_whisper.py`, `setup-voice.sh`, `setup-listen.sh`.
+- `Resources`: `Info.plist`, `atlas_whisper.py` (Whisper + isteğe bağlı `/wake`), `setup-voice.sh`, `setup-listen.sh`, `setup-wake.sh`.
 - Tasarım ve planlar: `docs/superpowers/`; Mac'te elle test adımları: `M6.md`.

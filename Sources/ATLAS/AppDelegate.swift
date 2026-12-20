@@ -58,6 +58,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(didWake),
             name: NSWorkspace.didWakeNotification, object: nil)
         scheduleBriefingCheck(after: 8)
+        settingsWindow.mcp = tools.mcp
+        Task { await tools.mcp.reload() }
     }
 
     @objc private func didWake() { scheduleBriefingCheck(after: 10) }
@@ -92,6 +94,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 userName: settings.userName,
                 tools: tools,
                 onToolUse: { [weak self] _, result in self?.chat.append("İŞLEM", result) })
+            chat.conversation?.extraTools = { [weak tools] in tools?.mcp.definitions ?? [] }
         } else {
             chat.conversation = nil
         }
@@ -191,6 +194,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationWillTerminate(_ notification: Notification) {
         voice.shutdown()
+        tools.mcp.stopAll()
     }
 
     @objc func openMemory() { tools.editMemory() }
