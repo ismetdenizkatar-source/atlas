@@ -49,6 +49,7 @@ final class VoiceController {
         speaker = PiperSpeaker(paths: paths, settings: settings)
         whisper = WhisperServer(paths: paths, settings: settings)
         whisperListener = WhisperListener(server: whisper)
+        whisperListener.noiseReduction = { settings.noiseReduction }
         chat.stopMicrophone = { [weak self] in self?.stopAll() }
         chat.voiceStatus = { [weak self] in self?.diagnostic ?? "Dinleme durumu bilinmiyor." }
         if let last = voiceStage, ["ses algılama","ses tanıma","yanıt hazırlığı","ses oynatma"].contains(last) {

@@ -89,6 +89,10 @@ final class WhisperListener: Listener {
     var onSpeech: (() -> Void)?
     var onRejected: (() -> Void)?
     var onTranscribing: (() -> Void)?
+    /// Reads the "Gürültü engelleme" setting each time the microphone is opened.
+    var noiseReduction: () -> Bool = { false }
+    private var processingFailed = false
+    private var processingActive = false
 
     var onLevel: ((Double) -> Void)?
     var playback = ""
@@ -278,6 +282,12 @@ final class WhisperListener: Listener {
         guard retry == nil else { return }
         do { try startEngine() }
         catch {
+            if processingActive {
+                // This route cannot start with voice processing: fall back to the plain input once.
+                processingFailed = true
+                processingActive = false
+                onInputRetry?(VoiceProcessingPolicy.failureNotice)
+            }
             let code = (error as NSError).code
             scheduleRetry(reason: "Ses girişi henüz hazır değil (\(code)).")
         }
@@ -332,8 +342,26 @@ final class WhisperListener: Listener {
     private func startEngine() throws {
         if !tapInstalled {
             let input = engine.inputNode
-            // Use the native input route. Keep system voice processing off:
-            // the wake word must reach the detector even at low input levels.
+            // Plain input by default: the wake word must reach the detector even at low levels.
+            // "Gürültü engelleme" (opt-in) turns on Apple's echo cancellation and noise suppression.
+            var policy = VoiceProcessingPolicy(enabled: noiseReduction())
+            if processingFailed { policy.failed() }
+            processingActive = false
+            if policy.shouldEnable {
+                _ = engine.mainMixerNode // voice processing needs the output unit in the graph
+                do {
+                    try input.setVoiceProcessingEnabled(true)
+                    processingActive = true
+                    if #available(macOS 14.0, *) {
+                        // Do not turn the user's music down while ATLAS listens for its name.
+                        input.voiceProcessingOtherAudioDuckingConfiguration =
+                            AVAudioVoiceProcessingOtherAudioDuckingConfiguration(enableAdvancedDucking: false, duckingLevel: .min)
+                    }
+                } catch {
+                    processingFailed = true
+                    onInputRetry?(VoiceProcessingPolicy.failureNotice)
+                }
+            }
             let epoch = tapEpoch
             health = InputHeartbeat(now: ProcessInfo.processInfo.systemUptime)
             let heartbeat = health

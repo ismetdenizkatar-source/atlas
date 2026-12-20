@@ -24,6 +24,7 @@ final class SettingsWindowController: NSWindowController {
     private var lastInstallLine = ""
     private let listenModelPopup = NSPopUpButton()
     private let launchCheckbox = NSButton(checkboxWithTitle: "ATLAS açılınca dinlemeye başla", target: nil, action: nil)
+    private let noiseCheckbox = NSButton(checkboxWithTitle: "Gürültü ve yankı engelleme (deneysel)", target: nil, action: nil)
     private let listenInstallButton = NSButton(title: "Dinlemeyi Kur", target: nil, action: nil)
     private let listenLabel = NSTextField(wrappingLabelWithString: "")
     private let listenRunner = ScriptRunner()
@@ -31,7 +32,7 @@ final class SettingsWindowController: NSWindowController {
     init(settings: Settings) {
         self.settings = settings
         let window = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 460, height: 720),
+            contentRect: NSRect(x: 0, y: 0, width: 460, height: 760),
             styleMask: [.titled, .closable],
             backing: .buffered, defer: false)
         window.title = "ATLAS Ayarları"
@@ -95,6 +96,9 @@ final class SettingsWindowController: NSWindowController {
         listenModelPopup.action = #selector(listenChanged)
         launchCheckbox.target = self
         launchCheckbox.action = #selector(listenChanged)
+        noiseCheckbox.target = self
+        noiseCheckbox.action = #selector(listenChanged)
+        noiseCheckbox.toolTip = "Apple'ın FaceTime'daki yankı engelleme ve gürültü bastırmasını açar. Bazı mikrofonlarda sesi kısabilir; sorun olursa kapat. Dinleme yeniden başlayınca geçerli olur."
         listenInstallButton.target = self
         listenInstallButton.action = #selector(installListen)
         listenInstallButton.bezelStyle = .rounded
@@ -108,7 +112,7 @@ final class SettingsWindowController: NSWindowController {
 
         let stack = NSStackView(views: [label("Adın"), nameField, label("Claude anahtarı"), keyField, keyState, actions, links, result,
                                         label("Ses"), voiceRow, voiceButtons, installLabel,
-                                        label("Dinleme (Whisper)"), listenRow, launchCheckbox, listenInstallButton, listenLabel])
+                                        label("Dinleme (Whisper)"), listenRow, launchCheckbox, noiseCheckbox, listenInstallButton, listenLabel])
         stack.orientation = .vertical
         stack.alignment = .leading
         stack.spacing = 6
@@ -140,6 +144,7 @@ final class SettingsWindowController: NSWindowController {
         speedPopup.selectItem(at: VoiceSpeed.allCases.firstIndex(of: settings.speed) ?? 1)
         listenModelPopup.selectItem(at: WhisperModel.allCases.firstIndex(of: settings.whisperModel) ?? 0)
         launchCheckbox.state = settings.listenOnLaunch ? .on : .off
+        noiseCheckbox.state = settings.noiseReduction ? .on : .off
         refreshListenStatus()
         if installer == nil {
             let installed = PiperPaths(base: VoiceController.piperBase).isInstalled(fileExists: FileManager.default.fileExists(atPath:))
@@ -217,6 +222,7 @@ final class SettingsWindowController: NSWindowController {
     @objc private func listenChanged() {
         settings.whisperModel = WhisperModel.allCases[max(0, listenModelPopup.indexOfSelectedItem)]
         settings.listenOnLaunch = launchCheckbox.state == .on
+        settings.noiseReduction = noiseCheckbox.state == .on
         refreshListenStatus()
         onListenChanged?()
     }
