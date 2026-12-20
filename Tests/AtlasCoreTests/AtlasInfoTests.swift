@@ -3,7 +3,7 @@ import XCTest
 
 final class AtlasInfoTests: XCTestCase {
     func testVersionAndBundleID() {
-        XCTAssertEqual(AtlasInfo.version, "2.0.0-m7.3")
+        XCTAssertEqual(AtlasInfo.version, "2.0.0-m7.4")
         XCTAssertEqual(AtlasInfo.bundleID, "com.bruperlabs.atlas")
     }
 }
