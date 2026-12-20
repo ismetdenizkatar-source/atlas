@@ -46,7 +46,7 @@ public struct SentenceSplitter {
 }
 
 /// Decides which streamed sentences are spoken at once, and what is left to say when the full reply arrives.
-/// Mirrors `SpeechText.spokenReply`: the first sentence, plus the second when both fit in 160 characters.
+/// Mirrors `SpeechText.spokenReply`: whole sentences up to `SpeechText.spokenBudget` characters.
 public struct StreamedSpeech {
     private let request: String
     private let detailed: Bool
@@ -63,22 +63,15 @@ public struct StreamedSpeech {
         closed = false
     }
 
-    /// The text to say now, or nil when this sentence is outside the spoken preview.
+    /// The text to say now, or nil once the spoken budget is used up.
     public mutating func accept(_ raw: String) -> String? {
         guard !closed else { return nil }
         let sentence = SpeechText.forSpeech(raw)
         guard !sentence.isEmpty else { return nil }
-        if detailed {
-            turn.append(sentence)
-            return sentence
+        if !detailed, !turn.isEmpty, (turn + [sentence]).joined(separator: " ").count > SpeechText.spokenBudget {
+            closed = true
+            return nil
         }
-        if turn.isEmpty {
-            turn.append(sentence)
-            if sentence.count >= 160 { closed = true }
-            return sentence
-        }
-        closed = true
-        guard (turn[0] + " " + sentence).count <= 160 else { return nil }
         turn.append(sentence)
         return sentence
     }
