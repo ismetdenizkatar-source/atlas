@@ -13,6 +13,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private let updater = Updater()
     private var listeningItem: NSMenuItem?
 
+    private let conversationLog = ConversationLog(url: FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        .appendingPathComponent("ATLAS/conversations.json"))
+
     func applicationDidFinishLaunching(_ notification: Notification) {
         buildMainMenu()
         buildStatusItem()
@@ -95,6 +98,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 tools: tools,
                 onToolUse: { [weak self] _, result in self?.chat.append("İŞLEM", result) })
             chat.conversation?.extraTools = { [weak tools] in tools?.mcp.definitions ?? [] }
+            chat.conversation?.log = conversationLog
         } else {
             chat.conversation = nil
         }

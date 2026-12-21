@@ -25,7 +25,12 @@ final class WhisperServer {
         let wake = paths.isWakeModelInstalled(fileExists: FileManager.default.fileExists(atPath:))
         if let process, process.isRunning, runningModel == settings.whisperModel, runningWake == wake { return true }
         shutdown()
-        if await healthy() { return true }
+        if let health = await healthData() {
+            // Something already answers on the port, often a server left over from an earlier ATLAS.
+            if WhisperRequest.healthMatches(health, model: settings.whisperModel.repo, wake: wake) { return true }
+            Self.stopStaleServers()
+            for _ in 0..<20 where await healthData() != nil { try? await Task.sleep(nanoseconds: 200_000_000) }
+        }
 
         guard let script = Bundle.main.url(forResource: "atlas_whisper", withExtension: "py") else { return false }
         let model = settings.whisperModel
@@ -82,6 +87,34 @@ final class WhisperServer {
         guard let result = try? await session.data(for: WhisperRequest.wake(wav: wav, port: WhisperRequest.port)),
               (result.1 as? HTTPURLResponse)?.statusCode == 200 else { return nil }
         return WhisperRequest.parseScore(result.0)
+    }
+
+    private func healthData() async -> Data? {
+        guard let result = try? await session.data(for: WhisperRequest.health(port: WhisperRequest.port)),
+              (result.1 as? HTTPURLResponse)?.statusCode == 200 else { return nil }
+        return result.0
+    }
+
+    /// Stops ATLAS's own Whisper servers that hold the port with an outdated setup (never other programs).
+    static func stopStaleServers() {
+        for pid in output("/usr/sbin/lsof", ["-ti", "tcp:\(WhisperRequest.port)", "-sTCP:LISTEN"]).split(separator: "\n") {
+            guard let id = Int32(pid.trimmingCharacters(in: .whitespaces)),
+                  output("/bin/ps", ["-p", "\(id)", "-o", "command="]).contains("atlas_whisper.py") else { continue }
+            kill(id, SIGTERM)
+        }
+    }
+
+    private static func output(_ path: String, _ arguments: [String]) -> String {
+        let process = Process()
+        let pipe = Pipe()
+        process.executableURL = URL(fileURLWithPath: path)
+        process.arguments = arguments
+        process.standardOutput = pipe
+        process.standardError = FileHandle.nullDevice
+        guard (try? process.run()) != nil else { return "" }
+        let data = pipe.fileHandleForReading.readDataToEndOfFile()
+        process.waitUntilExit()
+        return String(decoding: data, as: UTF8.self)
     }
 
     private func healthy() async -> Bool {

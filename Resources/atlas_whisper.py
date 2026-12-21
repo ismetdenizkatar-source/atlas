@@ -89,7 +89,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_GET(self) -> None:
         if self.path == "/health":
-            self._send(200, {"ok": True, "model": MODEL})
+            self._send(200, {"ok": True, "model": MODEL, "wake": bool(WAKE_MODEL)})
         else:
             self._send(404, {"error": "not found"})
 
