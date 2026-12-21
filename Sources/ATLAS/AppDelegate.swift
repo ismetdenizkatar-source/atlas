@@ -16,7 +16,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private let conversationLog = ConversationLog(url: FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
         .appendingPathComponent("ATLAS/conversations.json"))
 
+    private let memoryStore = MemoryStore(url: FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        .appendingPathComponent("ATLAS/memory.json"))
+
     func applicationDidFinishLaunching(_ notification: Notification) {
+        tools.memoryStore = memoryStore
+        tools.currentConversation = { [weak self] in self?.chat.conversation }
+        if !tools.memory.memoryMigrated {
+            memoryStore.migrateLegacy(notes: tools.memory.notes)
+            tools.memory.memoryMigrated = true
+        }
         buildMainMenu()
         buildStatusItem()
 
@@ -99,6 +108,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 onToolUse: { [weak self] _, result in self?.chat.append("İŞLEM", result) })
             chat.conversation?.extraTools = { [weak tools] in tools?.mcp.definitions ?? [] }
             chat.conversation?.log = conversationLog
+            chat.conversation?.memory = memoryStore
+            chat.conversation?.memoryEnabled = tools.memory.memoryEnabled
+            chat.conversation?.approveMemory = { [weak tools] text in tools?.approve("Hafıza", text) ?? false }
         } else {
             chat.conversation = nil
         }

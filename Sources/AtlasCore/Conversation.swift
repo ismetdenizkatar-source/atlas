@@ -35,7 +35,7 @@ public final class Conversation {
     public var memory: MemoryStore?
     public var memoryEnabled = true
     /// "Bu konuşmayı hafızana kaydetme": nothing is read from or written to memory until it is switched off.
-    public private(set) var privateMode = false
+    public var privateMode = false
     /// Every memory change asks the user first.
     public var approveMemory: ((String) async -> Bool)?
     public func cancelPending() {
@@ -184,7 +184,7 @@ public final class Conversation {
             guard await approveMemory?("Bu bir düzeltme olarak kaydedilsin mi?\n" + snippet) == true else { return "Tamam, kaydetmedim." }
             return memory.add("Kullanıcı şunu bir daha söylememi istedi: " + snippet, category: .corrections, source: "düzeltme", importance: 3) != nil
                 ? "Tamam, bunu bir daha söylemeyeceğim." : "Bunu kaydedemedim."
-        case .privateOn, .privateOff, .remember(nil): return nil
+        case .privateOn, .privateOff: return nil
         }
     }
 
