@@ -27,6 +27,8 @@ public final class VoiceLoop {
     public static let listeningModeExpired = "Dinleme modu 10 dakika dolduğu için kapandı. Tekrar açmak için menüden Dinleme Modu'nu seç."
     public static let microphoneUnavailable = "Mikrofonu dinleyemiyorum, dinleme modunu kapattım. Mikrofon iznini kontrol edip tekrar dene."
     public static let followUpTimeout: TimeInterval = 8
+    public static let continuationTimeout: TimeInterval = 2.5
+    public static let holdTimeout: TimeInterval = 30
     public static let wakeListenTimeout: TimeInterval = 55
 
     private let listener: Listener
@@ -40,6 +42,8 @@ public final class VoiceLoop {
     /// Runs a simple local command on the Mac (media, volume). nil means "not handled": the model answers.
     public var runLocal: ((LocalCommand) async -> String?)?
     public var timeZone: TimeZone = .current
+    /// How long to wait for a follow-up after an answer.
+    public var conversationTimeout: TimeInterval = VoiceLoop.followUpTimeout
     /// Used for measuring and for duplicate detection; kept apart from `now`, which drives deadlines.
     public var clock: () -> Date = Date.init
     public private(set) var latency = LatencyStats()
@@ -153,14 +157,21 @@ public final class VoiceLoop {
     private func conversation(_ firstCommand: String?) async {
         var next = firstCommand
         while !cancelled {
-            let utterance: String
+            var utterance: String
             if let pending = next {
                 utterance = pending
                 next = nil
             } else {
                 onEvent(.listening)
-                guard let heard = await listener.listen(timeout: Self.followUpTimeout), !cancelled else { break }
+                guard let heard = await listener.listen(timeout: conversationTimeout), !cancelled else { break }
                 utterance = heard
+            }
+            utterance = await completed(utterance)
+            if WakeWord.isHold(utterance) {
+                onEvent(.listening)
+                guard let more = await listener.listen(timeout: Self.holdTimeout), !cancelled else { break }
+                next = more
+                continue
             }
 
             if WakeWord.microphoneOff(utterance) {
@@ -259,6 +270,18 @@ public final class VoiceLoop {
         }
         lastEfendim = nil
         onEvent(.ended)
+    }
+
+    /// A sentence that stopped midway ("… Apple Music üzerinden") gets a few more seconds to be finished.
+    private func completed(_ first: String) async -> String {
+        var text = first
+        var rounds = 0
+        while EndpointPolicy.looksIncomplete(text), rounds < 2, !cancelled {
+            guard let more = await listener.listen(timeout: Self.continuationTimeout), !cancelled else { break }
+            text += " " + more
+            rounds += 1
+        }
+        return text
     }
 
     private func say(_ text: String) async {

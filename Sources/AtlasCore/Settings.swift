@@ -59,6 +59,12 @@ public final class Settings {
         set { defaults.set(newValue, forKey: "morningBriefing") }
     }
 
+    /// How long ATLAS keeps listening for a follow-up after answering (4–60 seconds).
+    public var conversationSeconds: Int {
+        get { min(60, max(4, defaults.object(forKey: "conversationSeconds") as? Int ?? 8)) }
+        set { defaults.set(min(60, max(4, newValue)), forKey: "conversationSeconds") }
+    }
+
     public var lastBriefingDay: String? {
         get { defaults.string(forKey: "lastBriefingDay") }
         set { defaults.set(newValue, forKey: "lastBriefingDay") }

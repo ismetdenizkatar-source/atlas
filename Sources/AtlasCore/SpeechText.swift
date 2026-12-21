@@ -49,7 +49,7 @@ public enum SpeechText {
         return spoken.count + 1 + tail.count <= spokenBudget ? spoken + " " + tail : spoken + " " + moreOnScreen
     }
 
-    private static let englishWords: Set<String> = ["the", "and", "of", "to", "in", "were", "was", "is", "are", "on", "at", "by",
+    static let englishWords: Set<String> = ["the", "and", "of", "to", "in", "were", "was", "is", "are", "on", "at", "by",
         "with", "who", "that", "have", "has", "been", "when", "expected", "people", "killed", "including", "from", "for", "after"]
 
     /// Removes sentences copied in English from sources; ATLAS answers in Turkish. Names and short source lines stay.
