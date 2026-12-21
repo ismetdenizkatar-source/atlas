@@ -784,7 +784,7 @@ extension MacToolExecutor {
             guard let url = M6.webURL(raw) else { return .error("Geçerli bir HTTPS adresi gerekli.") }
             let title = action == "oynat" ? "YouTube’da ara ve ilk videoyu oynat" : "Brave’de aç"
             let approvedMusic = musicFallback && action == "oynat" && M6.youtubePage(url.absoluteString) == .results(value)
-            guard approvedMusic || approve(title,url.absoluteString) else { return denied() }
+            guard approvedMusic || !BrowserPolicy.needsApproval(action: action) || approve(title,url.absoluteString) else { return denied() }
             do {
                 _ = try await NSWorkspace.shared.open([url],withApplicationAt:app,configuration:NSWorkspace.OpenConfiguration())
             } catch { return .error("Brave’de sayfayı açamadım.") }
@@ -814,7 +814,7 @@ extension MacToolExecutor {
             // Pausing or resuming the video already on screen is like the Music app's pause: no dialog.
             var quickControl = false
             if case .video = page, action != "oynat" { quickControl = true }
-            guard quickControl || approve(target,active) else { return denied() }
+            guard quickControl || !BrowserPolicy.needsApproval(action: action) || approve(target,active) else { return denied() }
             return await youtubePlayback(active, pause: action == "duraklat")
         }
         guard approve("Brave • "+action,active+"\n"+value+"\nOkuma ve listelemede içerik Claude’a gönderilir.") else { return denied() }

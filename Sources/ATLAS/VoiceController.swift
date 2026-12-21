@@ -130,6 +130,9 @@ final class VoiceController {
     var isActive: Bool { loop?.isRunning ?? false }
     private var wakePhrase: String { whisper.wakeModelEnabled ? "“Hey Atlas”" : "“Atlas”" }
 
+    /// Real values only: the listening line and the delays measured in this session.
+    var healthInfo: (listening: String, latency: LatencyStats) { (diagnostic, loop?.latency ?? LatencyStats()) }
+
     private var diagnostic: String {
         if preparing { return "Dinleme hazırlanıyor. Mikrofon henüz doğrulanmadı." }
         guard isActive else {
