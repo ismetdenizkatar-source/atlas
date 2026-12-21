@@ -1,4 +1,5 @@
 import AVFoundation
+import AppKit
 import AtlasCore
 
 /// Runs the local Whisper server (127.0.0.1 only) from the Piper/Whisper venv.
@@ -200,6 +201,22 @@ final class WhisperListener: Listener {
 
     init(server: WhisperServer) {
         self.server = server
+        NotificationCenter.default.addObserver(forName: .AVAudioEngineConfigurationChange, object: nil, queue: .main) { [weak self] note in
+            MainActor.assumeIsolated {
+                guard let self, (note.object as? AVAudioEngine) === self.engine else { return }
+                self.inputRouteChanged(reason: "Ses cihazı değişti.")
+            }
+        }
+        NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.inputRouteChanged(reason: "Mac uykudan döndü.") }
+        }
+    }
+
+    /// The Mac woke up or the audio device changed while listening: rebuild the input right away instead of waiting for the stall check.
+    func inputRouteChanged(reason: String) {
+        guard continuation != nil, retry == nil else { return }
+        recovery.connected()
+        scheduleRetry(reason: reason)
     }
 
     func listen(timeout: TimeInterval) async -> String? {

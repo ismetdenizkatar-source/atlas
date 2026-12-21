@@ -298,6 +298,15 @@ final class MacToolExecutor: ToolExecutor, SessionContext, MusicAccessStatus, Me
 
 
     private func volume(_ input: JSONValue) -> ToolOutcome {
+        if ToolArgs.int(input, "yuzde", range: 0...100) == nil, let delta = ToolArgs.int(input, "degisim", range: -100...100) {
+            guard case .success(let current) = appleScript("output volume of (get volume settings)", app: "Ses"),
+                  let level = Int(current.trimmingCharacters(in: .whitespaces)) else { return .error("Ses düzeyi okunamadı.") }
+            let target = min(100, max(0, level + delta))
+            switch appleScript("set volume output volume \(target)", app: "Ses") {
+            case .success: return .ok("Ses düzeyi yüzde \(target) yapıldı.")
+            case .failure(let message): return .error(message)
+            }
+        }
         guard let percent = ToolArgs.int(input, "yuzde", range: 0...100) else { return .error("Ses düzeyi 0 ile 100 arasında olmalı.") }
         switch appleScript("set volume output volume \(percent)", app: "Ses") {
         case .success: return .ok("Ses düzeyi yüzde \(percent) yapıldı.")
