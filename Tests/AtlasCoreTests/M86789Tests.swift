@@ -147,7 +147,7 @@ final class M87PersonaTests: XCTestCase {
 
     func testConversationRulesFromTheSpec() {
         for needle in ["Her cevabın sonuna soru ekleme", "“Haklısın” deme", "Günün saatini hatırlatma",
-                       "yorgun, üzgün ya da sinirli olduğunu varsayma", "psikolog", "Kendini kapatabiliyor musun",
+                       "yorgun, üzgün ya da sinirli olduğunu varsayma", "Psikolog gibi", "Kendini kapatabiliyor musun",
                        "Kanıt olmadan fikrini değiştirme", "beş oyun"] {
             XCTAssertTrue(prompt.contains(needle), needle)
         }
@@ -239,7 +239,7 @@ final class M89VoiceLoopModeTests: XCTestCase {
         let listener = FakeListener(["devamını oku", nil])
         let loop = VoiceLoop(listener: listener, speaker: speaker, respond: { _ in self.long }, onEvent: { _ in })
         loop.voiceMode = .minimal
-        await loop.runConversation(firstCommand: "anlat bana")
+        await loop.runConversation(firstCommand: "hikayeyi söyle")
         XCTAssertEqual(speaker.spoken.count, 2)
         XCTAssertEqual(speaker.spoken.last, SpeechText.unspoken(long, mode: .minimal))
     }
