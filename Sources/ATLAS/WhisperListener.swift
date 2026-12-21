@@ -166,6 +166,7 @@ final class WhisperListener: Listener {
     private var health = InputHeartbeat(now: ProcessInfo.processInfo.systemUptime)
     private var lastState: MicrophoneHealth.State = .waiting
     private var recovery = InputRecovery()
+    private var lastRouteRebuild: TimeInterval = 0
     private var retry: Task<Void, Never>?
     private var captureID = 0
     private var tapEpoch = 0
@@ -204,6 +205,8 @@ final class WhisperListener: Listener {
         NotificationCenter.default.addObserver(forName: .AVAudioEngineConfigurationChange, object: nil, queue: .main) { [weak self] note in
             MainActor.assumeIsolated {
                 guard let self, (note.object as? AVAudioEngine) === self.engine else { return }
+                // Starting the engine also posts this; only a stopped engine means the input really broke.
+                guard !self.engine.isRunning else { return }
                 self.inputRouteChanged(reason: "Ses cihazı değişti.")
             }
         }
@@ -215,6 +218,9 @@ final class WhisperListener: Listener {
     /// The Mac woke up or the audio device changed while listening: rebuild the input right away instead of waiting for the stall check.
     func inputRouteChanged(reason: String) {
         guard continuation != nil, retry == nil else { return }
+        let now = ProcessInfo.processInfo.systemUptime
+        guard now - lastRouteRebuild > 3 else { return } // never rebuild in a loop
+        lastRouteRebuild = now
         recovery.connected()
         scheduleRetry(reason: reason)
     }
