@@ -67,12 +67,15 @@ final class M810DiagnosticsTests: XCTestCase {
         XCTAssertTrue(line.contains("5 kayıt"))
         XCTAssertLessThan(line.count, 300)
     }
+}
 
+@MainActor
+final class M810ConversationStatusTests: XCTestCase {
     func testConversationOnlyClaimsWhatTheStatusProviderSays() async throws {
         let ok = #"{"content":[{"type":"text","text":"Tamam."}],"usage":{"input_tokens":1,"output_tokens":1}}"#
         let transport = FakeTransport([(200, ok)])
-        let c = await MainActor.run { Conversation(client: ClaudeClient(apiKey: "k", transport: transport), userName: nil) }
-        await MainActor.run { c.systemStatus = { "Sürüm 9.9.9" } }
+        let c = Conversation(client: ClaudeClient(apiKey: "k", transport: transport), userName: nil)
+        c.systemStatus = { "Sürüm 9.9.9" }
         _ = try await c.send("sürümün ne")
         let body = String(decoding: try XCTUnwrap(transport.requests.last?.httpBody), as: UTF8.self)
         XCTAssertTrue(body.contains("Sistem durumu (gerçek veri): Sürüm 9.9.9"))

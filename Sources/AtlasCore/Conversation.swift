@@ -35,6 +35,8 @@ public final class Conversation {
     public var memory: MemoryStore?
     public var dictionary: PersonalDictionary?
     public var failures = FailureLog()
+    public var toolStates = ToolStateLog()
+    public var systemStatus: (() -> String)?
     public var voiceModeProvider: (() -> VoiceMode)?
     public var voiceMode: VoiceMode { voiceModeProvider?() ?? .balanced }
     public var memoryEnabled = true
@@ -90,6 +92,9 @@ public final class Conversation {
         if !privateMode, let earlier = log?.context(), !earlier.isEmpty { system += "\n" + earlier }
         if memoryEnabled, !privateMode, let recalled = memory?.context(for: text), !recalled.isEmpty { system += "\n" + recalled }
         if !privateMode, let terms = dictionary?.context(), !terms.isEmpty { system += "\n" + terms }
+        if let status = systemStatus?(), !status.isEmpty { system += "\nSistem durumu (gerçek veri): " + status }
+        let states = toolStates.context()
+        if !states.isEmpty { system += "\n" + states }
         let failed = failures.context()
         if !failed.isEmpty { system += "\n" + failed }
         system += "\nKullanıcının izin verdiği bilgiler: " + (session?.context ?? "")
@@ -443,6 +448,7 @@ public final class Conversation {
                     outcome = await executor.run(use.name, input: use.input)
                     if use.name == "ekran" || use.name == "brave" || use.name.hasPrefix("mcp__") { external = true }
                     lastError = outcome.isError ? outcome.text : nil
+                    toolStates.record(tool: use.name, state: ToolState.from(isError: outcome.isError, text: outcome.text))
                     if outcome.isError {
                         var method = "-"
                         if case .object(let o) = use.input, case .string(let v)? = o["islem"] { method = v }

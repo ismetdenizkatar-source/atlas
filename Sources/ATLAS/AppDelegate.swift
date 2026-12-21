@@ -113,6 +113,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             chat.conversation?.log = conversationLog
             chat.conversation?.memory = memoryStore
             chat.conversation?.dictionary = dictionary
+            chat.conversation?.systemStatus = { [weak self] in
+                guard let self else { return "" }
+                return Diagnostics.statusLine(version: AtlasInfo.version, voiceMode: self.settings.voiceMode,
+                                              memoryCount: self.memoryStore.records.count, listening: self.voice.healthInfo.listening)
+            }
             chat.conversation?.voiceModeProvider = { [weak self] in self?.settings.voiceMode ?? .balanced }
             chat.conversation?.memoryEnabled = tools.memory.memoryEnabled
             chat.conversation?.approveMemory = { [weak tools] text in tools?.approve("Hafıza", text) ?? false }
@@ -142,6 +147,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         menu.addItem(.separator())
         menu.addItem(item("Hafıza…", #selector(openMemory), ""))
         menu.addItem(item("Sözlük ve Öğrenme…", #selector(openDictionary), ""))
+        menu.addItem(item("Sağlık ve Performans…", #selector(openHealth), ""))
         menu.addItem(item("Ayarlar…", #selector(openSettings), ","))
         menu.addItem(item("Güncellemeleri Denetle…", #selector(checkUpdates), ""))
         menu.addItem(.separator())
@@ -220,6 +226,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     @objc func openMemory() { tools.editMemory() }
+    @objc func openHealth() {
+        let info = voice.healthInfo
+        let alert = NSAlert()
+        alert.messageText = "Sağlık ve Performans"
+        alert.informativeText = Diagnostics.report(version: AtlasInfo.version, voiceMode: settings.voiceMode,
+                                                   memoryCount: memoryStore.records.count, dictionaryCount: dictionary.entries.count,
+                                                   listening: info.listening, latency: info.latency)
+        alert.addButton(withTitle: "Tamam")
+        NSApp.activate(ignoringOtherApps: true)
+        alert.runModal()
+    }
     @objc func openDictionary() { DictionaryCenter(dictionary: dictionary).run() }
 
     @objc func openSettings() {
