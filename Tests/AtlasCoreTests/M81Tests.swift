@@ -1,7 +1,6 @@
 import XCTest
 @testable import AtlasCore
 
-@MainActor
 final class M81LocalCommandTests: XCTestCase {
     func testParsesTheSimpleCommandsWithoutAnyModel() {
         let cases: [(String, LocalCommand)] = [
