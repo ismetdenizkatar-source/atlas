@@ -40,6 +40,8 @@ public final class VoiceLoop {
     /// Runs a simple local command on the Mac (media, volume). nil means "not handled": the model answers.
     public var runLocal: ((LocalCommand) async -> String?)?
     public var timeZone: TimeZone = .current
+    /// Used for measuring and for duplicate detection; kept apart from `now`, which drives deadlines.
+    public var clock: () -> Date = Date.init
     public private(set) var latency = LatencyStats()
     public var pendingSpeechCount: Int { queue.count + (queueTask == nil ? 0 : 1) }
     private var turnStarted: Date?
@@ -122,13 +124,13 @@ public final class VoiceLoop {
 
     private func markFirstSpeech() {
         guard let started = turnStarted else { return }
-        latency.record("ilk sesli yanıt", ms: now().timeIntervalSince(started) * 1000)
+        latency.record("ilk sesli yanıt", ms: clock().timeIntervalSince(started) * 1000)
         turnStarted = nil
     }
 
     private func sayEfendim() async {
-        if let last = lastEfendim, now().timeIntervalSince(last) < Self.duplicateWindow { return }
-        lastEfendim = now()
+        if let last = lastEfendim, clock().timeIntervalSince(last) < Self.duplicateWindow { return }
+        lastEfendim = clock()
         await say(Self.efendim)
     }
 
@@ -182,7 +184,7 @@ public final class VoiceLoop {
             }
             // The same transcript twice in a row is one request, not two.
             let key = WakeWord.fold(utterance)
-            let received = now()
+            let received = clock()
             if let last = lastUtterance, last.key == key, received.timeIntervalSince(last.at) < Self.duplicateWindow { continue }
             lastUtterance = (key, received)
             turnStarted = received
@@ -194,14 +196,14 @@ public final class VoiceLoop {
                 case .stopSpeaking:
                     queue.removeAll()
                     speaker.stop()
-                    latency.record("yerel komut", ms: now().timeIntervalSince(received) * 1000)
+                    latency.record("yerel komut", ms: clock().timeIntervalSince(received) * 1000)
                     turnStarted = nil
                     continue
-                case .time: answer = LocalCommand.timeReply(now: now(), timeZone: timeZone)
+                case .time: answer = LocalCommand.timeReply(now: clock(), timeZone: timeZone)
                 default: answer = await runLocal?(local)
                 }
                 if let answer, !cancelled {
-                    latency.record("yerel komut", ms: now().timeIntervalSince(received) * 1000)
+                    latency.record("yerel komut", ms: clock().timeIntervalSince(received) * 1000)
                     onEvent(.replied(answer))
                     await say(answer)
                     if mediaPlaying() { break }
@@ -255,6 +257,7 @@ public final class VoiceLoop {
                 break
             }
         }
+        lastEfendim = nil
         onEvent(.ended)
     }
 

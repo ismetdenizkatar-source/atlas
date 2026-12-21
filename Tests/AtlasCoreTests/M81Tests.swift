@@ -35,10 +35,12 @@ final class M81VoiceLoopTests: XCTestCase {
 
     private func makeLoop(_ listener: FakeListener, _ speaker: FakeSpeaker, now: @escaping () -> Date = Date.init) -> VoiceLoop {
         events = []; asked = []
-        return VoiceLoop(listener: listener, speaker: speaker, respond: { [unowned self] text in
+        let loop = VoiceLoop(listener: listener, speaker: speaker, respond: { [unowned self] text in
             self.asked.append(text)
             return "Cevap: \(text)"
-        }, onEvent: { [unowned self] in self.events.append($0) }, now: now)
+        }, onEvent: { [unowned self] in self.events.append($0) })
+        loop.clock = now
+        return loop
     }
 
     func testTimeIsAnsweredLocallyWithoutCallingTheModel() async {
