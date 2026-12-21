@@ -9,7 +9,7 @@ final class M83WeatherTests: XCTestCase {
     func testWeatherRuleAsksForShortSingleAnswer() {
         XCTAssertTrue(prompt.contains("Hava durumunda"))
         XCTAssertTrue(prompt.contains("tek kaynağa dayan"))
-        XCTAssertTrue(prompt.contains("kaynak adı sayma"))
+        XCTAssertTrue(prompt.contains("Kaynak adı sayma"))
     }
 
     func testWeatherRuleOnlyMentionsConflictsOverThreeDegrees() {
