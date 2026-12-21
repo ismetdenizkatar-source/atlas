@@ -19,7 +19,8 @@ final class FakeListener: Listener {
 final class FakeSpeaker: Speaker {
     var spoken: [String] = []
     var stopped = false
-    func speak(_ text: String) async { spoken.append(text) }
+    var onSpeak: (() -> Void)?
+    func speak(_ text: String) async { spoken.append(text); onSpeak?() }
     func stop() { stopped = true }
 }
 
