@@ -154,7 +154,6 @@ final class M87PersonaTests: XCTestCase {
     }
 }
 
-@MainActor
 final class M89VoiceModeTests: XCTestCase {
     private let long = (1...40).map { "Bu \($0). cümle biraz uzun bir cümle olsun." }.joined(separator: " ")
 
@@ -193,32 +192,9 @@ final class M89VoiceModeTests: XCTestCase {
         XCTAssertEqual(SpeechText.unspoken("Kısa cevap.", mode: .minimal), "")
     }
 
-    func testDevaminiOkuReadsTheRest() async {
-        let speaker = FakeSpeaker()
-        let listener = FakeListener(["devamını oku", nil])
-        let loop = VoiceLoop(listener: listener, speaker: speaker, respond: { _ in self.long }, onEvent: { _ in })
-        loop.voiceMode = .minimal
-        await loop.runConversation(firstCommand: "anlat bana")
-        XCTAssertEqual(speaker.spoken.count, 2)
-        XCTAssertEqual(speaker.spoken.last, SpeechText.unspoken(long, mode: .minimal))
-    }
-
     func testNightIsQuieter() {
         XCTAssertLessThan(VoiceMode.night.volumeFactor, 1)
         XCTAssertEqual(VoiceMode.balanced.volumeFactor, 1)
-    }
-
-    func testSilentModeSpeaksNothingButStillAnswers() async {
-        let speaker = FakeSpeaker()
-        let listener = FakeListener([nil])
-        var replies: [String] = []
-        let loop = VoiceLoop(listener: listener, speaker: speaker, respond: { _ in "Hava güzel." },
-                             onEvent: { if case .replied(let r) = $0 { replies.append(r) } })
-        loop.voiceMode = .silent
-        await loop.runConversation(firstCommand: "yarın hava nasıl")
-        XCTAssertEqual(replies, ["Hava güzel."])
-        XCTAssertTrue(speaker.spoken.isEmpty)
-        XCTAssertFalse(loop.pendingSpeechCount > 0)
     }
 
     func testStreamedSpeechFollowsTheMode() {
@@ -238,5 +214,33 @@ final class M89VoiceModeTests: XCTestCase {
         XCTAssertTrue(p.contains("Ses modu: Minimal"))
         let q = Persona.systemPrompt(userName: nil, now: Date(), timeZone: .current, spoken: false, voiceMode: .minimal)
         XCTAssertFalse(q.contains("Ses modu:"))
+    }
+}
+
+@MainActor
+final class M89VoiceLoopModeTests: XCTestCase {
+    private let long = (1...40).map { "Bu \($0). cümle biraz uzun bir cümle olsun." }.joined(separator: " ")
+
+    func testSilentModeSpeaksNothingButStillAnswers() async {
+        let speaker = FakeSpeaker()
+        let listener = FakeListener([nil])
+        var replies: [String] = []
+        let loop = VoiceLoop(listener: listener, speaker: speaker, respond: { _ in "Hava güzel." },
+                             onEvent: { if case .replied(let r) = $0 { replies.append(r) } })
+        loop.voiceMode = .silent
+        await loop.runConversation(firstCommand: "yarın hava nasıl")
+        XCTAssertEqual(replies, ["Hava güzel."])
+        XCTAssertTrue(speaker.spoken.isEmpty)
+        XCTAssertFalse(loop.pendingSpeechCount > 0)
+    }
+
+    func testDevaminiOkuReadsTheRest() async {
+        let speaker = FakeSpeaker()
+        let listener = FakeListener(["devamını oku", nil])
+        let loop = VoiceLoop(listener: listener, speaker: speaker, respond: { _ in self.long }, onEvent: { _ in })
+        loop.voiceMode = .minimal
+        await loop.runConversation(firstCommand: "anlat bana")
+        XCTAssertEqual(speaker.spoken.count, 2)
+        XCTAssertEqual(speaker.spoken.last, SpeechText.unspoken(long, mode: .minimal))
     }
 }
