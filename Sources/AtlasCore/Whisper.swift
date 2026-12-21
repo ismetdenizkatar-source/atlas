@@ -34,6 +34,11 @@ public enum TranscriptFilter {
         let shortPhrase = WakeWord.fold(candidate).replacingOccurrences(of: "ıngilizce", with: "ingilizce")
         if shortPhrase.range(of: #"^(?:türkçe (?:ve )?)?ingilizce karışık(?: konuşma)?$"#,options:.regularExpression) != nil { return nil }
         if hallucinations.contains(where: { folded.contains($0) }) { return nil }
+        // Random English with no wake word and no Turkish letter is not a command ("rastgele İngilizce kelimeler").
+        if candidate == trimmed, !trimmed.contains(where: { "çğıöşüÇĞİÖŞÜ".contains($0) }) {
+            let words = folded.split(whereSeparator: { !$0.isLetter }).map(String.init)
+            if words.filter({ SpeechText.englishWords.contains($0) }).count >= 3 { return nil }
+        }
         // Repetition is a decoder failure, not a command. Never salvage a command
         // prefix from a suspect transcript. Keep short emphatic repetitions.
         let tokens = folded.split { !$0.isLetter && !$0.isNumber }

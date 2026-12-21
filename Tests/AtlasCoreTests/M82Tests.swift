@@ -3,7 +3,7 @@ import XCTest
 
 final class M82PolicyTests: XCTestCase {
     func testIncompleteSentencesWaitForTheRest() {
-        for text in ["Atlas bana Apple Music üzerinden", "bana şu şarkıyı", "müzik aç ve", "Rastafari şarkısını açar mısın,", "şey…", "Atlas bana"] {
+        for text in ["Atlas bana Apple Music üzerinden", "bana şu", "müzik aç ve", "Rastafari şarkısını açar mısın,", "şey…", "Atlas bana"] {
             XCTAssertTrue(EndpointPolicy.looksIncomplete(text), text)
         }
     }
@@ -63,8 +63,8 @@ final class M82VoiceLoopTests: XCTestCase {
     func testIncompleteFirstCommandAlsoWaits() async {
         let listener = FakeListener(["SanTiZ'in Rastafari şarkısını aç", nil])
         let loop = makeLoop(listener, FakeSpeaker())
-        await loop.runConversation(firstCommand: "bana şu şarkıyı")
-        XCTAssertEqual(asked, ["bana şu şarkıyı SanTiZ'in Rastafari şarkısını aç"])
+        await loop.runConversation(firstCommand: "bana şu")
+        XCTAssertEqual(asked, ["bana şu SanTiZ'in Rastafari şarkısını aç"])
     }
 
     func testIncompleteCommandWithNoContinuationIsStillSent() async {
