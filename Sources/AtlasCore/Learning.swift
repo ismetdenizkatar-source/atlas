@@ -78,7 +78,10 @@ public final class PersonalDictionary {
 
     public func context() -> String {
         guard !entries.isEmpty else { return "" }
-        let terms = entries.filter { $0.heard == nil }.prefix(40).map { $0.kind.map { k in "\($0.meant) (\(k))" } ?? $0.meant }
+        let terms: [String] = entries.filter { $0.heard == nil }.prefix(40).map { entry in
+            if let kind = entry.kind { return "\(entry.meant) (\(kind))" }
+            return entry.meant
+        }
         let rules = entries.filter { $0.heard != nil && $0.count >= 2 }.prefix(20).map { "“\($0.heard!)” aslında “\($0.meant)”" }
         var parts: [String] = []
         if !terms.isEmpty { parts.append("Sık kullanılan adlar: " + terms.joined(separator: ", ")) }
