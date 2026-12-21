@@ -184,6 +184,25 @@ final class M89VoiceModeTests: XCTestCase {
         XCTAssertEqual(SpeechText.spokenReply(long, request: "anlat"), SpeechText.spokenReply(long, request: "anlat", mode: .balanced))
     }
 
+    func testUnspokenTailIsWhatSpokenReplyLeftOut() {
+        let spoken = SpeechText.spokenReply(long, request: "anlat", mode: .minimal)
+        let tail = SpeechText.unspoken(long, mode: .minimal)
+        XCTAssertFalse(tail.isEmpty)
+        let head = spoken.replacingOccurrences(of: " " + SpeechText.moreOnScreen, with: "")
+        XCTAssertEqual(SpeechText.forSpeech(long), head + " " + tail)
+        XCTAssertEqual(SpeechText.unspoken("Kısa cevap.", mode: .minimal), "")
+    }
+
+    func testDevaminiOkuReadsTheRest() async {
+        let speaker = FakeSpeaker()
+        let listener = FakeListener(["devamını oku", nil])
+        let loop = VoiceLoop(listener: listener, speaker: speaker, respond: { _ in self.long }, onEvent: { _ in })
+        loop.voiceMode = .minimal
+        await loop.runConversation(firstCommand: "anlat bana")
+        XCTAssertEqual(speaker.spoken.count, 2)
+        XCTAssertEqual(speaker.spoken.last, SpeechText.unspoken(long, mode: .minimal))
+    }
+
     func testNightIsQuieter() {
         XCTAssertLessThan(VoiceMode.night.volumeFactor, 1)
         XCTAssertEqual(VoiceMode.balanced.volumeFactor, 1)
