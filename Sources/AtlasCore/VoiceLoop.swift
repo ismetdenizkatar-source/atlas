@@ -42,6 +42,14 @@ public final class VoiceLoop {
     /// Runs a simple local command on the Mac (media, volume). nil means "not handled": the model answers.
     public var runLocal: ((LocalCommand) async -> String?)?
     public var timeZone: TimeZone = .current
+    /// Read live, so a change in Settings applies to the next answer.
+    public var voiceModeProvider: (() -> VoiceMode)?
+    private var storedVoiceMode: VoiceMode = .balanced
+    public var voiceMode: VoiceMode {
+        get { voiceModeProvider?() ?? storedVoiceMode }
+        set { storedVoiceMode = newValue }
+    }
+    private var unspokenTail: String?
     /// How long to wait for a follow-up after an answer.
     public var conversationTimeout: TimeInterval = VoiceLoop.followUpTimeout
     /// Used for measuring and for duplicate detection; kept apart from `now`, which drives deadlines.
@@ -221,12 +229,20 @@ public final class VoiceLoop {
                     continue
                 }
             }
+            if let tail = unspokenTail, !tail.isEmpty, voiceMode.speaks,
+               ["devamını oku", "devamını söyle", "gerisini oku"].contains(where: { WakeWord.fold(utterance).contains($0) }) {
+                unspokenTail = nil
+                onEvent(.heard(utterance))
+                await say(tail)
+                if mediaPlaying() { break }
+                continue
+            }
             onEvent(.heard(utterance))
             onEvent(.thinking)
             do {
                 if let streaming = respondStreaming {
                     speechInterrupted = false
-                    var speech = StreamedSpeech(request: utterance)
+                    var speech = StreamedSpeech(request: utterance, mode: voiceMode)
                     let reply = try await streaming(utterance) { [weak self] event in
                         guard let self, !self.cancelled, !self.speechInterrupted else { return }
                         switch event {
@@ -237,6 +253,7 @@ public final class VoiceLoop {
                     }
                     if cancelled { break }
                     onEvent(.replied(reply))
+                    unspokenTail = SpeechText.unspoken(reply, mode: voiceMode)
                     let tail = speech.remainder(for: reply)
                     if let running = queueTask {
                         onEvent(.speaking) // re-arm interruption for the sentences still playing
@@ -249,7 +266,8 @@ public final class VoiceLoop {
                 let reply = try await respond(utterance)
                 if cancelled { break }
                 onEvent(.replied(reply))
-                await say(SpeechText.spokenReply(reply, request: utterance))
+                unspokenTail = SpeechText.unspoken(reply, mode: voiceMode)
+                await say(SpeechText.spokenReply(reply, request: utterance, mode: voiceMode))
                 // Song lyrics must not be accepted as an open-ended follow-up.
                 if mediaPlaying() { break }
             } catch is CancellationError {
@@ -285,7 +303,7 @@ public final class VoiceLoop {
     }
 
     private func say(_ text: String) async {
-        guard !cancelled, !text.isEmpty else { return }
+        guard !cancelled, !text.isEmpty, voiceMode.speaks else { return }
         onEvent(.speaking)
         markFirstSpeech()
         await speaker.speak(text)

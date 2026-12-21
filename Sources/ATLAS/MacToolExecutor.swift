@@ -14,6 +14,8 @@ final class MacToolExecutor: ToolExecutor, SessionContext, MusicAccessStatus, Me
     private var volumeTimeout: Task<Void, Never>?
     var onTimerFinished: ((String) -> Void)?
     let memory = Preferences(.standard)
+    var memoryStore: MemoryStore?
+    var currentConversation: (() -> Conversation?)?
     private var snapshot: Target?
     private var previewImage: NSImage?
     private var snapshotTime = Date.distantPast
@@ -430,7 +432,7 @@ final class MacToolExecutor: ToolExecutor, SessionContext, MusicAccessStatus, Me
 
 extension MacToolExecutor {
     var context: String {
-        memory.notes + (memory.learnMusic ? "\nSon çalınanlar: " + memory.favorites.joined(separator:", ") : "")
+        (memoryStore == nil ? memory.notes : "") + (memory.learnMusic ? "\nSon çalınanlar: " + memory.favorites.joined(separator:", ") : "")
     }
 
     func endTurn() { snapshot = nil; previewImage = nil }
@@ -656,38 +658,10 @@ extension MacToolExecutor {
     }
 
     @discardableResult func editMemory(_ addition:String? = nil) -> ToolOutcome {
-        let alert = NSAlert()
-        alert.messageText = "Hafıza"
-        alert.informativeText = "Tercihlerin ve proje notların bu Mac’te düz metin olarak saklanır ve her istekte Claude’a iletilir. Silmek için metni temizleyip kaydet. En fazla 4000 karakter."
-        let field = NSTextView(frame:NSRect(x:0,y:0,width:400,height:180))
-        field.isRichText = false
-        field.string = [memory.notes,addition ?? ""].filter { !$0.isEmpty }.joined(separator:"\n")
-        let scroll = NSScrollView(frame:field.frame)
-        scroll.hasVerticalScroller = true
-        scroll.documentView = field
-        let check = NSButton(checkboxWithTitle:"Son 16 parçayı öneriler için paylaş (kapatınca silinir)",target:nil,action:nil)
-        check.state = memory.learnMusic ? .on : .off
-        let stack = NSStackView(views:[scroll,check])
-        stack.orientation = .vertical
-        stack.frame = NSRect(x:0,y:0,width:400,height:215)
-        alert.accessoryView = stack
-        alert.addButton(withTitle:"Vazgeç")
-        alert.addButton(withTitle:"Kaydet")
-        alert.addButton(withTitle:"Tümünü sil")
-        NSApp.activate(ignoringOtherApps:true)
-        switch alert.runModal() {
-        case .alertSecondButtonReturn:
-            guard field.string.count <= 4000, !field.string.contains("sk-ant-") else { return .error("Hafıza kaydedilemedi. Uzunluğu ve anahtarları kontrol et.") }
-            memory.notes = field.string
-            memory.learnMusic = check.state == .on
-            return .ok("Hafıza güncellendi.")
-        case .alertThirdButtonReturn:
-            guard approve("Kayıtları sil","Hafıza ve müzik tercihleri silinsin mi?") else { return denied() }
-            memory.notes = ""
-            memory.learnMusic = false
-            return .ok("Hafıza silindi. Açık konuşmayı temizlemek için Yeni Sohbet’i kullan.")
-        default: return denied()
-        }
+        guard let store = memoryStore else { return .error("Hafıza şu an kullanılamıyor.") }
+        let center = MemoryCenter(store: store, addition: addition)
+        return center.run(conversation: currentConversation?(), preferences: memory,
+                          approveClear: { approve("Kayıtları sil", "Hafıza ve müzik tercihleri silinsin mi?") })
     }
 
     private func quitApp(_ input:JSONValue) async -> ToolOutcome {

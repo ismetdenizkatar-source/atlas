@@ -83,6 +83,15 @@ public final class Preferences {
         get { defaults.bool(forKey:"atlas.musicLearn") }
         set { defaults.set(newValue, forKey:"atlas.musicLearn"); if !newValue { clearMusic() } }
     }
+    /// Off: no memory records are sent to the model. Records stay on the Mac until the user deletes them.
+    public var memoryEnabled: Bool {
+        get { defaults.object(forKey:"atlas.memoryEnabled") as? Bool ?? true }
+        set { defaults.set(newValue, forKey:"atlas.memoryEnabled") }
+    }
+    public var memoryMigrated: Bool {
+        get { defaults.bool(forKey:"atlas.memoryMigrated") }
+        set { defaults.set(newValue, forKey:"atlas.memoryMigrated") }
+    }
     public var favorites: [String] { defaults.stringArray(forKey:"atlas.tracks") ?? [] }
     public func record(_ name: String, skip: Bool = false) {
         guard learnMusic, !name.isEmpty else { return }

@@ -50,11 +50,13 @@ public struct SentenceSplitter {
 public struct StreamedSpeech {
     private let request: String
     private let detailed: Bool
+    private let mode: VoiceMode
     private var turn: [String] = []
     private var closed = false
 
-    public init(request: String) {
+    public init(request: String, mode: VoiceMode = .balanced) {
         self.request = request
+        self.mode = mode
         detailed = SpeechText.wantsDetail(request)
     }
 
@@ -65,10 +67,10 @@ public struct StreamedSpeech {
 
     /// The text to say now, or nil once the spoken budget is used up.
     public mutating func accept(_ raw: String) -> String? {
-        guard !closed else { return nil }
+        guard !closed, mode.speaks else { return nil }
         let sentence = SpeechText.forSpeech(raw)
         guard !sentence.isEmpty else { return nil }
-        if !detailed, !turn.isEmpty, (turn + [sentence]).joined(separator: " ").count > SpeechText.spokenBudget {
+        if !detailed, !turn.isEmpty, (turn + [sentence]).joined(separator: " ").count > mode.spokenBudget {
             closed = true
             return nil
         }
@@ -79,7 +81,7 @@ public struct StreamedSpeech {
     /// What still has to be said once the final reply is known. A reply that does not continue
     /// what was already said (for example a safety correction) is spoken in full.
     public func remainder(for reply: String) -> String {
-        let target = SpeechText.spokenReply(reply, request: request)
+        let target = SpeechText.spokenReply(reply, request: request, mode: mode)
         let said = turn.joined(separator: " ").split(separator: " ")
         let words = target.split(separator: " ")
         guard !said.isEmpty else { return target }

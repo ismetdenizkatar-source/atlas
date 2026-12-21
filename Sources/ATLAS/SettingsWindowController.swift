@@ -18,6 +18,8 @@ final class SettingsWindowController: NSWindowController {
     private let saveButton = NSButton(title: "Kaydet ve Dene", target: nil, action: nil)
     private let voicePopup = NSPopUpButton()
     private let speedPopup = NSPopUpButton()
+    private let modePopup = NSPopUpButton()
+    private let volumeSlider = NSSlider(value: 1, minValue: 0.2, maxValue: 1, target: nil, action: nil)
     private let installButton = NSButton(title: "Sesi Kur", target: nil, action: nil)
     private let installLabel = NSTextField(wrappingLabelWithString: "")
     private var installer: Process?
@@ -92,6 +94,11 @@ final class SettingsWindowController: NSWindowController {
         speedPopup.addItems(withTitles: VoiceSpeed.allCases.map(\.displayName))
         speedPopup.target = self
         speedPopup.action = #selector(voiceChanged)
+        modePopup.addItems(withTitles: VoiceMode.allCases.map(\.displayName))
+        modePopup.target = self
+        modePopup.action = #selector(voiceChanged)
+        volumeSlider.target = self
+        volumeSlider.action = #selector(voiceChanged)
         installButton.target = self
         installButton.action = #selector(installVoice)
         installButton.bezelStyle = .rounded
@@ -100,6 +107,8 @@ final class SettingsWindowController: NSWindowController {
 
         let voiceRow = NSStackView(views: [NSTextField(labelWithString: "Ses:"), voicePopup, NSTextField(labelWithString: "Hız:"), speedPopup])
         voiceRow.spacing = 8
+        let modeRow = NSStackView(views: [NSTextField(labelWithString: "Konuşma:"), modePopup, NSTextField(labelWithString: "Ses düzeyi:"), volumeSlider])
+        modeRow.spacing = 8
         let voiceButtons = NSStackView(views: [installButton, button("Sesi Dene", #selector(testVoice))])
         voiceButtons.spacing = 8
 
@@ -141,7 +150,7 @@ final class SettingsWindowController: NSWindowController {
         listenRow.spacing = 8
 
         let stack = NSStackView(views: [label("Adın"), nameField, label("Claude anahtarı"), keyField, keyState, actions, links, result,
-                                        label("Ses"), voiceRow, voiceButtons, installLabel,
+                                        label("Ses"), voiceRow, modeRow, voiceButtons, installLabel,
                                         label("Dinleme (Whisper)"), listenRow, launchCheckbox, briefingCheckbox, noiseCheckbox, listenInstallButton, listenLabel,
                                         wakeCheckbox, wakeInstallButton, wakeLabel,
                                         label("Uygulama bağlantıları (MCP, deneysel)"), mcpButtons, mcpLabel])
@@ -189,6 +198,8 @@ final class SettingsWindowController: NSWindowController {
         result.stringValue = ""
         voicePopup.selectItem(at: VoiceChoice.allCases.firstIndex(of: settings.voice) ?? 0)
         speedPopup.selectItem(at: VoiceSpeed.allCases.firstIndex(of: settings.speed) ?? 1)
+        modePopup.selectItem(at: VoiceMode.allCases.firstIndex(of: settings.voiceMode) ?? 0)
+        volumeSlider.doubleValue = settings.speechVolume
         listenModelPopup.selectItem(at: WhisperModel.allCases.firstIndex(of: settings.whisperModel) ?? 0)
         launchCheckbox.state = settings.listenOnLaunch ? .on : .off
         noiseCheckbox.state = settings.noiseReduction ? .on : .off
@@ -351,6 +362,8 @@ final class SettingsWindowController: NSWindowController {
     @objc private func voiceChanged() {
         settings.voice = VoiceChoice.allCases[max(0, voicePopup.indexOfSelectedItem)]
         settings.speed = VoiceSpeed.allCases[max(0, speedPopup.indexOfSelectedItem)]
+        settings.voiceMode = VoiceMode.allCases[max(0, modePopup.indexOfSelectedItem)]
+        settings.speechVolume = volumeSlider.doubleValue
     }
 
     @objc private func testVoice() {

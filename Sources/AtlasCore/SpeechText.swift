@@ -29,7 +29,9 @@ public enum SpeechText {
     public static let moreOnScreen = "Devamı ekranda."
 
     /// Keep the original answer in chat. Only shorten the audio, and never mid-sentence.
-    public static func spokenReply(_ reply: String, request: String) -> String {
+    public static func spokenReply(_ reply: String, request: String, mode: VoiceMode = .balanced) -> String {
+        guard mode.speaks else { return "" }
+        let budget = mode.spokenBudget
         let text = forSpeech(reply)
         if wantsDetail(request) { return text }
         var spoken = ""
@@ -40,13 +42,23 @@ public enum SpeechText {
             let sentence = words.joined(separator: " ")
             words = []
             if spoken.isEmpty { spoken = sentence; continue }
-            guard spoken.count + 1 + sentence.count <= spokenBudget else { return spoken + " " + moreOnScreen }
+            guard spoken.count + 1 + sentence.count <= budget else { return spoken + " " + moreOnScreen }
             spoken += " " + sentence
         }
         guard !words.isEmpty else { return spoken }
         let tail = words.joined(separator: " ")
         if spoken.isEmpty { return tail }
-        return spoken.count + 1 + tail.count <= spokenBudget ? spoken + " " + tail : spoken + " " + moreOnScreen
+        return spoken.count + 1 + tail.count <= budget ? spoken + " " + tail : spoken + " " + moreOnScreen
+    }
+
+    /// What `spokenReply` left out, so "Devamını oku" can read it. Empty when everything was spoken.
+    public static func unspoken(_ reply: String, mode: VoiceMode = .balanced) -> String {
+        let spoken = spokenReply(reply, request: "", mode: mode)
+        guard spoken.hasSuffix(moreOnScreen) else { return mode.speaks ? "" : forSpeech(reply) }
+        let head = String(spoken.dropLast(moreOnScreen.count)).trimmingCharacters(in: .whitespaces)
+        let full = forSpeech(reply)
+        guard full.hasPrefix(head) else { return full }
+        return String(full.dropFirst(head.count)).trimmingCharacters(in: .whitespaces)
     }
 
     static let englishWords: Set<String> = ["the", "and", "of", "to", "in", "were", "was", "is", "are", "on", "at", "by",
@@ -98,7 +110,7 @@ public enum SpeechText {
     /// The user asked for the whole answer out loud, not the short spoken preview.
     public static func wantsDetail(_ request: String) -> Bool {
         let query = WakeWord.fold(request)
-        return ["ayrıntılı", "detaylı", "uzun anlat", "uzunca", "uzun bir cümle", "tamamını oku", "sesli oku", "baştan sona", "tek tek anlat", "devam et", "devam edebilirsin", "konuşmaya devam", "anlatmaya devam"].contains(where: { query.contains($0) })
+        return ["ayrıntılı", "detaylı", "uzun anlat", "uzunca", "uzun bir cümle", "tamamını oku", "sesli oku", "baştan sona", "tek tek anlat", "devamını oku", "devamını söyle", "devam et", "devam edebilirsin", "konuşmaya devam", "anlatmaya devam"].contains(where: { query.contains($0) })
     }
 
     public static func chunks(_ text: String, maxLength: Int = 220) -> [String] {

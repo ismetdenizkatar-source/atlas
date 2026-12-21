@@ -16,7 +16,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private let conversationLog = ConversationLog(url: FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
         .appendingPathComponent("ATLAS/conversations.json"))
 
+    private let memoryStore = MemoryStore(url: FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        .appendingPathComponent("ATLAS/memory.json"))
+
+    private let dictionary = PersonalDictionary(url: FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        .appendingPathComponent("ATLAS/dictionary.json"))
+
     func applicationDidFinishLaunching(_ notification: Notification) {
+        tools.memoryStore = memoryStore
+        tools.currentConversation = { [weak self] in self?.chat.conversation }
+        if !tools.memory.memoryMigrated {
+            memoryStore.migrateLegacy(notes: tools.memory.notes)
+            tools.memory.memoryMigrated = true
+        }
         buildMainMenu()
         buildStatusItem()
 
@@ -99,6 +111,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 onToolUse: { [weak self] _, result in self?.chat.append("İŞLEM", result) })
             chat.conversation?.extraTools = { [weak tools] in tools?.mcp.definitions ?? [] }
             chat.conversation?.log = conversationLog
+            chat.conversation?.memory = memoryStore
+            chat.conversation?.dictionary = dictionary
+            chat.conversation?.voiceModeProvider = { [weak self] in self?.settings.voiceMode ?? .balanced }
+            chat.conversation?.memoryEnabled = tools.memory.memoryEnabled
+            chat.conversation?.approveMemory = { [weak tools] text in tools?.approve("Hafıza", text) ?? false }
         } else {
             chat.conversation = nil
         }
@@ -124,6 +141,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         menu.addItem(item("Sabah Özeti", #selector(morningBriefing), ""))
         menu.addItem(.separator())
         menu.addItem(item("Hafıza…", #selector(openMemory), ""))
+        menu.addItem(item("Sözlük ve Öğrenme…", #selector(openDictionary), ""))
         menu.addItem(item("Ayarlar…", #selector(openSettings), ","))
         menu.addItem(item("Güncellemeleri Denetle…", #selector(checkUpdates), ""))
         menu.addItem(.separator())
@@ -202,6 +220,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     @objc func openMemory() { tools.editMemory() }
+    @objc func openDictionary() { DictionaryCenter(dictionary: dictionary).run() }
 
     @objc func openSettings() {
         NSApp.activate(ignoringOtherApps: true)
