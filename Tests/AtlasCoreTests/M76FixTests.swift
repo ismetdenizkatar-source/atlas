@@ -15,8 +15,9 @@ final class M76FixTests: XCTestCase {
 
     func testWakeGateIsLenientForAccents() {
         XCTAssertEqual(WakeGate.decide(0.2), .accept)
-        XCTAssertEqual(WakeGate.decide(0.05), .reject)
-        XCTAssertEqual(WakeGate.label(0.0812), "Hey Atlas puanı 0,08 (eşik 0,15)")
+        XCTAssertEqual(WakeGate.decide(0.05), .accept) // Turkish "Hey Atlas" often scores this low
+        XCTAssertEqual(WakeGate.decide(0.005), .reject)
+        XCTAssertEqual(WakeGate.label(0.0812), "Hey Atlas puanı 0,08 (eşik 0,02)")
     }
 
     func testNewsSearchesAreDatedAndHaveRoom() {

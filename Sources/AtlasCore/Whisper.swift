@@ -245,8 +245,8 @@ extension PiperPaths {
 public enum WakeGate: Equatable {
     case accept, reject, fallback
     /// Low on purpose: the model was trained on English voices and scores Turkish "Hey Atlas" low.
-    /// Plain speech and noise still score near zero, so Whisper is skipped for those.
-    public static let threshold = 0.15
+    /// Only sounds the model scores near zero are skipped; Whisper checks the rest for the word "Atlas".
+    public static let threshold = 0.02
 
     public static func label(_ score: Double) -> String {
         func comma(_ value: Double) -> String { String(format: "%.2f", value).replacingOccurrences(of: ".", with: ",") }
