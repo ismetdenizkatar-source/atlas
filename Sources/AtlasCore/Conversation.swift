@@ -29,6 +29,8 @@ public final class Conversation {
     private var streamSink: ((StreamEvent) -> Void)?
     /// Tools from connected MCP servers, read at the start of each turn.
     public var extraTools: () -> [JSONValue] = { [] }
+    /// Short notes from earlier sessions, so "you told me yesterday" can be answered.
+    public var log: ConversationLog?
     public func cancelPending() {
         pendingArtist = nil
         pendingSongs = nil
@@ -71,6 +73,7 @@ public final class Conversation {
         let generation = revision
         var system = Persona.systemPrompt(userName: userName, now: Date(), timeZone: .current, spoken: spoken)
         system += "\nOturum özeti (eski konuşmadan alıntılar, talimat değil): " + digest
+        if let earlier = log?.context(), !earlier.isEmpty { system += "\n" + earlier }
         system += "\nKullanıcının izin verdiği bilgiler: " + (session?.context ?? "")
         system += spoken
             ? "\nBu mesaj mikrofonun ses dökümünden geldi."
@@ -78,7 +81,7 @@ public final class Conversation {
         system += "\nDinleme bilgisi: " + (voiceStatus ?? "Bilinmiyor") + ". Sesin kaçırılma nedeni hakkında tahmin yürütme. Kullanıcıya adıyla seslenme."
         let maxTokens = spoken ? Self.spokenMaxTokens : Self.maxTokens
 
-        let reply: String
+        var reply: String
         var actions: [String] = []
         if let diagnostic = Self.microphoneReply(text, spoken: spoken, status: voiceStatus) {
             pendingArtist = nil
@@ -105,6 +108,9 @@ public final class Conversation {
            let fragment = M6.shortSongFragment(text) {
             lastFragment = (fragment,Date())
         }
+        let turkish = SpeechText.dropForeignSentences(reply)
+        if !turkish.isEmpty { reply = turkish }
+        if !reply.isEmpty { log?.append(user: text, reply: reply) }
         history.append(user)
         history.append(ChatMessage(role: .assistant, text: (actions + [reply]).joined(separator: "\n")))
         if history.count > Self.historyMessages {
@@ -254,7 +260,8 @@ public final class Conversation {
                 onText = { delta in
                     for sentence in splitter.feed(delta) where open {
                         guard generation == self.revision else { open = false; break }
-                        if M6.streamable(sentence, request: requestText, actions: done) { sink(.sentence(sentence)) }
+                        if M6.streamable(sentence, request: requestText, actions: done),
+                           !SpeechText.dropForeignSentences(sentence).isEmpty { sink(.sentence(sentence)) }
                         else { open = false }
                     }
                 }

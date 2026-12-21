@@ -49,6 +49,45 @@ public enum SpeechText {
         return spoken.count + 1 + tail.count <= spokenBudget ? spoken + " " + tail : spoken + " " + moreOnScreen
     }
 
+    private static let englishWords: Set<String> = ["the", "and", "of", "to", "in", "were", "was", "is", "are", "on", "at", "by",
+        "with", "who", "that", "have", "has", "been", "when", "expected", "people", "killed", "including", "from", "for", "after"]
+
+    /// Removes sentences copied in English from sources; ATLAS answers in Turkish. Names and short source lines stay.
+    /// A reply with nothing to remove comes back exactly as it was.
+    public static func dropForeignSentences(_ text: String) -> String {
+        var removed = false
+        let lines = text.components(separatedBy: "\n").map { line -> String in
+            var kept: [String] = []
+            for sentence in sentences(of: line) {
+                let words = sentence.lowercased().split(whereSeparator: { !$0.isLetter }).map(String.init)
+                let english = words.filter { englishWords.contains($0) }.count
+                let turkishLetters = sentence.contains { "çğıöşüÇĞİÖŞÜ".contains($0) }
+                if english >= 3 && !turkishLetters { removed = true } else { kept.append(sentence) }
+            }
+            return kept.joined(separator: " ")
+        }
+        guard removed else { return text }
+        return lines.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    /// Sentences end at . ! ? … followed by a space (so 14.30 and 3.5 stay whole).
+    private static func sentences(of line: String) -> [String] {
+        var result: [String] = []
+        var current = ""
+        let characters = Array(line)
+        for (index, character) in characters.enumerated() {
+            current.append(character)
+            let next = index + 1 < characters.count ? characters[index + 1] : " "
+            if ".!?…".contains(character), next == " " {
+                result.append(current.trimmingCharacters(in: .whitespaces))
+                current = ""
+            }
+        }
+        let rest = current.trimmingCharacters(in: .whitespaces)
+        if !rest.isEmpty { result.append(rest) }
+        return result
+    }
+
     /// A reply cut by the token limit ends at its last full sentence instead of mid-word.
     public static func completeSentences(_ text: String) -> String {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
