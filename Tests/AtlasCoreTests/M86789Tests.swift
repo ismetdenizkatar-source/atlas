@@ -29,7 +29,7 @@ final class M86DictionaryTests: XCTestCase {
 
     func testCorrectionsAreDetectedFromTheLastQuestion() {
         XCTAssertEqual(CorrectionDetector.parse("Hayır, Santiz", previousReply: "Santis mi?"), .pair(heard: "Santis", meant: "Santiz"))
-        XCTAssertEqual(CorrectionDetector.parse("Santiz", previousReply: "Hangi sanatçının?"), nil)
+        XCTAssertNil(CorrectionDetector.parse("Santiz", previousReply: "Hangi sanatçının?"))
         XCTAssertEqual(CorrectionDetector.parse("Santis değil Santiz", previousReply: ""), .pair(heard: "Santis", meant: "Santiz"))
         XCTAssertEqual(CorrectionDetector.parse("Crownless'ı sözlüğüne ekle", previousReply: ""), .term("Crownless"))
         XCTAssertNil(CorrectionDetector.parse("hava nasıl", previousReply: "Santis mi?"))
@@ -45,17 +45,60 @@ final class M86DictionaryTests: XCTestCase {
         XCTAssertEqual(d.entries.count, 1)
         XCTAssertEqual(d.apply(to: "kronlis aç"), "kronlis aç")
     }
+}
+
+@MainActor
+final class M86ConversationTests: XCTestCase {
+    private let ok = #"{"content":[{"type":"text","text":"Tamam."}],"usage":{"input_tokens":1,"output_tokens":1}}"#
+
+    private func dictionary() -> PersonalDictionary {
+        PersonalDictionary(url: FileManager.default.temporaryDirectory.appendingPathComponent("atlas-m86c-\(UUID().uuidString).json"))
+    }
 
     func testConversationAppliesTheDictionaryToWhatTheModelSees() async throws {
-        let transport = FakeTransport()
-        let c = await Conversation(client: ClaudeClient(apiKey: "k", transport: transport), userName: nil)
-        let d = PersonalDictionary(url: url)
+        let transport = FakeTransport([(200, ok)])
+        let c = Conversation(client: ClaudeClient(apiKey: "k", transport: transport), userName: nil)
+        let d = dictionary()
         d.learn(heard: "santis", meant: "Santiz")
-        await MainActor.run { c.dictionary = d }
+        c.dictionary = d
         _ = try await c.send("santis hakkında bir şey söyle")
         let body = String(decoding: try XCTUnwrap(transport.requests.last?.httpBody), as: UTF8.self)
         XCTAssertTrue(body.contains("Santiz hakkında"))
         XCTAssertFalse(body.contains("santis hakkında"))
+        XCTAssertTrue(body.contains("Kişisel sözlük"))
+    }
+
+    func testDictionaryCommandsAreAnsweredLocallyAfterApproval() async throws {
+        let transport = FakeTransport()
+        let c = Conversation(client: ClaudeClient(apiKey: "k", transport: transport), userName: nil)
+        let d = dictionary()
+        c.dictionary = d
+        var asked = 0
+        c.approveMemory = { _ in asked += 1; return true }
+        let reply = try await c.send("Crownless'ı sözlüğüne ekle")
+        XCTAssertEqual(d.entries.map(\.meant), ["Crownless"])
+        XCTAssertEqual(asked, 1)
+        XCTAssertTrue(reply.contains("sözlüğe ekledim"))
+        XCTAssertTrue(transport.requests.isEmpty)
+    }
+
+    func testDeclinedDictionaryAddSavesNothing() async throws {
+        let c = Conversation(client: ClaudeClient(apiKey: "k", transport: FakeTransport()), userName: nil)
+        let d = dictionary()
+        c.dictionary = d
+        c.approveMemory = { _ in false }
+        let reply = try await c.send("Crownless'ı sözlüğüne ekle")
+        XCTAssertTrue(d.entries.isEmpty)
+        XCTAssertTrue(reply.contains("eklemedim"))
+    }
+
+    func testPrivateModeNeverLearns() async throws {
+        let c = Conversation(client: ClaudeClient(apiKey: "k", transport: FakeTransport([(200, ok)])), userName: nil)
+        let d = dictionary()
+        c.dictionary = d
+        c.privateMode = true
+        _ = try await c.send("Crownless'ı sözlüğüne ekle")
+        XCTAssertTrue(d.entries.isEmpty)
     }
 }
 
@@ -111,6 +154,7 @@ final class M87PersonaTests: XCTestCase {
     }
 }
 
+@MainActor
 final class M89VoiceModeTests: XCTestCase {
     private let long = (1...40).map { "Bu \($0). cümle biraz uzun bir cümle olsun." }.joined(separator: " ")
 
@@ -145,17 +189,17 @@ final class M89VoiceModeTests: XCTestCase {
         XCTAssertEqual(VoiceMode.balanced.volumeFactor, 1)
     }
 
-    @MainActor
     func testSilentModeSpeaksNothingButStillAnswers() async {
         let speaker = FakeSpeaker()
-        let listener = FakeListener(["hava nasıl", nil])
+        let listener = FakeListener([nil])
         var replies: [String] = []
         let loop = VoiceLoop(listener: listener, speaker: speaker, respond: { _ in "Hava güzel." },
                              onEvent: { if case .replied(let r) = $0 { replies.append(r) } })
         loop.voiceMode = .silent
-        await loop.runConversation(firstCommand: nil)
+        await loop.runConversation(firstCommand: "yarın hava nasıl")
         XCTAssertEqual(replies, ["Hava güzel."])
         XCTAssertTrue(speaker.spoken.isEmpty)
+        XCTAssertFalse(loop.pendingSpeechCount > 0)
     }
 
     func testStreamedSpeechFollowsTheMode() {

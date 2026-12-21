@@ -31,6 +31,17 @@ public final class Settings {
         set { defaults.set(newValue.rawValue, forKey: "speed") }
     }
 
+    public var voiceMode: VoiceMode {
+        get { defaults.string(forKey: "voiceMode").flatMap(VoiceMode.init(rawValue:)) ?? .balanced }
+        set { defaults.set(newValue.rawValue, forKey: "voiceMode") }
+    }
+
+    /// 0.2 ... 1.0, applied on top of the voice mode.
+    public var speechVolume: Double {
+        get { min(1, max(0.2, defaults.object(forKey: "speechVolume") as? Double ?? 1)) }
+        set { defaults.set(min(1, max(0.2, newValue)), forKey: "speechVolume") }
+    }
+
     public var whisperModel: WhisperModel {
         get { defaults.string(forKey: "whisperModel").flatMap(WhisperModel.init(rawValue:)) ?? .turbo }
         set { defaults.set(newValue.rawValue, forKey: "whisperModel") }

@@ -208,6 +208,7 @@ final class PiperSpeaker: NSObject, Speaker, AVAudioPlayerDelegate {
               player.duration.isFinite, player.duration > 0, player.duration <= 180 else { return false }
         reference = PlaybackReference(wav: data)
         self.player = player
+        player.volume = Float(settings.speechVolume) * settings.voiceMode.volumeFactor
         player.isMeteringEnabled = true
         player.delegate = self
         return await withCheckedContinuation { continuation in
