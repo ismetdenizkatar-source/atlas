@@ -40,10 +40,12 @@ final class VoiceController {
     private var preparing = false
     private var wakeModelSilentNoted = false
     private var sessionID = 0
+    private let settings: Settings
     private var loop: VoiceLoop?
     private var listener: Listener?
 
     init(settings: Settings, chat: ChatWindowController, conversation: @escaping () -> Conversation?) {
+        self.settings = settings
         self.chat = chat
         self.conversation = conversation
         let paths = PiperPaths(base: Self.piperBase)
