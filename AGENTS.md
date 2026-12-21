@@ -15,7 +15,7 @@ Dosya ya da alan üzerinde çalışmaya başlayınca buraya bir satır ekle, bit
 
 | Alan | Kimde | Not |
 |---|---|---|
-| M8.1 ses döngüsü (VoiceLoop, LocalCommands, Latency, WhisperListener yeniden bağlanma) | Claude | dal m8-1-performans |
+| — | — | Şu an kimse çalışmıyor |
 
 ## Değişmez kurallar
 - Yan etkisi olan her işlem (tıklama, yazma, uygulama kapatma, sayfa açma/okuma, hafızaya yazma) kullanıcı onayıyla yapılır; onay pencerelerinde varsayılan düğme "Vazgeç"tir.
