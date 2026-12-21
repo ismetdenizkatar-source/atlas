@@ -131,6 +131,22 @@ public final class Conversation {
         return try await send(text, spoken: true, voiceStatus: voiceStatus)
     }
 
+    /// Volume and track changes that need no model. nil means the model should handle the request instead.
+    public func runLocal(_ command: LocalCommand) async -> String? {
+        guard let tools, !isWaiting else { return nil }
+        if let media = tools as? MediaState, media.videoActive { return nil }
+        let result: ToolOutcome
+        switch command {
+        case .nextTrack: result = await tools.run("muzik", input: ["islem": .string("sonraki")])
+        case .previousTrack: result = await tools.run("muzik", input: ["islem": .string("onceki")])
+        case .volumeUp: result = await tools.run("ses_duzeyi", input: ["degisim": .number(10)])
+        case .volumeDown: result = await tools.run("ses_duzeyi", input: ["degisim": .number(-10)])
+        case .mute: result = await tools.run("ses_duzeyi", input: ["yuzde": .number(0)])
+        case .stopSpeaking, .time: return nil
+        }
+        return result.text
+    }
+
     static func microphoneReply(_ input: String, spoken: Bool, status: String?) -> String? {
         var query = input
         if case .command(let rest) = WakeWord.parse(query) { query = rest }

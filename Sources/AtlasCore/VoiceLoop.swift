@@ -37,6 +37,17 @@ public final class VoiceLoop {
     public var mediaPlaying: () -> Bool = { false }
     /// When set, replies are spoken sentence by sentence while Claude is still writing.
     public var respondStreaming: ((String, @escaping (StreamEvent) -> Void) async throws -> String)?
+    /// Runs a simple local command on the Mac (media, volume). nil means "not handled": the model answers.
+    public var runLocal: ((LocalCommand) async -> String?)?
+    public var timeZone: TimeZone = .current
+    /// Used for measuring and for duplicate detection; kept apart from `now`, which drives deadlines.
+    public var clock: () -> Date = Date.init
+    public private(set) var latency = LatencyStats()
+    public var pendingSpeechCount: Int { queue.count + (queueTask == nil ? 0 : 1) }
+    private var turnStarted: Date?
+    private var lastUtterance: (key: String, at: Date)?
+    private var lastEfendim: Date?
+    private static let duplicateWindow: TimeInterval = 2.5
     private var queue: [String] = []
     private var queueTask: Task<Void, Never>?
     private var speechInterrupted = false
@@ -89,7 +100,7 @@ public final class VoiceLoop {
                 await conversation(command)
             case .wakeOnly:
                 onEvent(.awakened)
-                await say(Self.efendim)
+                await sayEfendim()
                 await conversation(nil)
             case .none:
                 continue
@@ -111,7 +122,20 @@ public final class VoiceLoop {
         speaker.stop()
     }
 
+    private func markFirstSpeech() {
+        guard let started = turnStarted else { return }
+        latency.record("ilk sesli yanıt", ms: clock().timeIntervalSince(started) * 1000)
+        turnStarted = nil
+    }
+
+    private func sayEfendim() async {
+        if let last = lastEfendim, clock().timeIntervalSince(last) < Self.duplicateWindow { return }
+        lastEfendim = clock()
+        await say(Self.efendim)
+    }
+
     private func enqueue(_ text: String) {
+        markFirstSpeech()
         queue.append(text)
         guard queueTask == nil else { return }
         onEvent(.speaking)
@@ -146,7 +170,7 @@ public final class VoiceLoop {
                 break
             }
             if case .wakeOnly = WakeWord.parse(utterance) {
-                await say(Self.efendim)
+                await sayEfendim()
                 continue
             }
             if utterance == "[ses belirsiz]" {
@@ -157,6 +181,34 @@ public final class VoiceLoop {
             if WakeWord.isEnd(utterance) {
                 await say(Self.goodbye)
                 break
+            }
+            // The same transcript twice in a row is one request, not two.
+            let key = WakeWord.fold(utterance)
+            let received = clock()
+            if let last = lastUtterance, last.key == key, received.timeIntervalSince(last.at) < Self.duplicateWindow { continue }
+            lastUtterance = (key, received)
+            turnStarted = received
+
+            if let local = LocalCommand.parse(utterance) {
+                onEvent(.heard(utterance))
+                var answer: String?
+                switch local {
+                case .stopSpeaking:
+                    queue.removeAll()
+                    speaker.stop()
+                    latency.record("yerel komut", ms: clock().timeIntervalSince(received) * 1000)
+                    turnStarted = nil
+                    continue
+                case .time: answer = LocalCommand.timeReply(now: clock(), timeZone: timeZone)
+                default: answer = await runLocal?(local)
+                }
+                if let answer, !cancelled {
+                    latency.record("yerel komut", ms: clock().timeIntervalSince(received) * 1000)
+                    onEvent(.replied(answer))
+                    await say(answer)
+                    if mediaPlaying() { break }
+                    continue
+                }
             }
             onEvent(.heard(utterance))
             onEvent(.thinking)
@@ -205,12 +257,14 @@ public final class VoiceLoop {
                 break
             }
         }
+        lastEfendim = nil
         onEvent(.ended)
     }
 
     private func say(_ text: String) async {
         guard !cancelled, !text.isEmpty else { return }
         onEvent(.speaking)
+        markFirstSpeech()
         await speaker.speak(text)
     }
 }

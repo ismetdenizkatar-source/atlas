@@ -19,7 +19,8 @@ final class FakeListener: Listener {
 final class FakeSpeaker: Speaker {
     var spoken: [String] = []
     var stopped = false
-    func speak(_ text: String) async { spoken.append(text) }
+    var onSpeak: (() -> Void)?
+    func speak(_ text: String) async { spoken.append(text); onSpeak?() }
     func stop() { stopped = true }
 }
 
@@ -41,8 +42,8 @@ final class VoiceLoopTests: XCTestCase {
     func testFirstCommandSkipsListening() async {
         let listener = FakeListener([nil])
         let loop = makeLoop(listener, FakeSpeaker())
-        await loop.runConversation(firstCommand: "saat kaç")
-        XCTAssertEqual(asked, ["saat kaç"])
+        await loop.runConversation(firstCommand: "yarın ne var")
+        XCTAssertEqual(asked, ["yarın ne var"])
         XCTAssertEqual(listener.timeouts, [8]) // only the follow-up listen
     }
 
@@ -92,13 +93,13 @@ final class VoiceLoopTests: XCTestCase {
     func testListeningModeIgnoresNonWake() async {
         let start = Date()
         var calls = 0
-        let loop = makeLoop(FakeListener(["bugün hava güzel", "Atlas saat kaç"]), FakeSpeaker(), now: {
+        let loop = makeLoop(FakeListener(["bugün hava güzel", "Atlas yarın ne var"]), FakeSpeaker(), now: {
             calls += 1
             return start.addingTimeInterval(Double(calls) * 100)
         })
         await loop.runListeningMode(until: start.addingTimeInterval(600))
-        XCTAssertEqual(asked, ["saat kaç"])
-        XCTAssertEqual(Array(events.prefix(3)), [.waitingForWake, .waitingForWake, .heard("saat kaç")])
+        XCTAssertEqual(asked, ["yarın ne var"])
+        XCTAssertEqual(Array(events.prefix(3)), [.waitingForWake, .waitingForWake, .heard("yarın ne var")])
         if let end = events.firstIndex(of: .ended) {
             XCTAssertEqual(events.dropFirst(end + 1).first, .waitingForWake)
         } else { XCTFail("A completed conversation must return to wake mode") }
@@ -180,7 +181,7 @@ extension VoiceLoopTests {
 extension VoiceLoopTests {
     func testWakeAgainAfterFollowUpTimesOut() async {
         let speaker = FakeSpeaker()
-        let listener = FakeListener(["Atlas.", nil, "Atlas!", "saat kaç", nil])
+        let listener = FakeListener(["Atlas.", nil, "Atlas!", "yarın ne var", nil])
         let start = Date()
         var checks = 0
         let loop = makeLoop(listener, speaker, now: {
@@ -188,16 +189,16 @@ extension VoiceLoopTests {
             return start.addingTimeInterval(Double(checks))
         })
         await loop.runListeningMode(until: start.addingTimeInterval(5))
-        XCTAssertEqual(speaker.spoken, ["Efendim?", "Efendim?", "Cevap: saat kaç"])
+        XCTAssertEqual(speaker.spoken, ["Efendim?", "Efendim?", "Cevap: yarın ne var"])
         XCTAssertEqual(events.filter { $0 == .awakened }.count, 2)
-        XCTAssertEqual(asked, ["saat kaç"])
+        XCTAssertEqual(asked, ["yarın ne var"])
         XCTAssertEqual(listener.timeouts, [55, 8, 55, 8, 8])
     }
 }
 
 extension VoiceLoopTests {
     func testMicrophoneOffReallyEndsWakeLoopWithoutModelCall() async {
-        let mic = FakeListener(["Atlas, mikrofon kapat.", "Atlas saat kaç?"])
+        let mic = FakeListener(["Atlas, mikrofon kapat.", "Atlas yarın ne var?"])
         let speaker = FakeSpeaker()
         let loop = makeLoop(mic, speaker)
         await loop.runListeningMode(until: nil)
@@ -253,12 +254,12 @@ extension VoiceLoopTests {
     func testWakeOpensOneCommandDuringMusic() async {
         let start = Date()
         var n = 0
-        let loop = makeLoop(FakeListener(["Atlas", "saat kaç", "müzik sözü"]), FakeSpeaker(), now: {
+        let loop = makeLoop(FakeListener(["Atlas", "yarın ne var", "müzik sözü"]), FakeSpeaker(), now: {
             n += 1
             return start.addingTimeInterval(Double(n))
         })
         loop.mediaPlaying = { true }
         await loop.runListeningMode(until: start.addingTimeInterval(5))
-        XCTAssertEqual(asked, ["saat kaç"])
+        XCTAssertEqual(asked, ["yarın ne var"])
     }
 }

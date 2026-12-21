@@ -313,6 +313,7 @@ final class VoiceController {
             guard let conversation = self?.conversation() else { throw AtlasError.missingKey }
             return try await conversation.sendStreaming(text, voiceStatus: self?.diagnostic, onEvent: sink)
         }
+        loop.runLocal = { [weak self] command in await self?.conversation()?.runLocal(command) }
         loop.mediaPlaying = { [weak self] in self?.musicPlaying ?? false }
         self.loop = loop
         return loop
