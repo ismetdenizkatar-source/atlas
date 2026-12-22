@@ -1,4 +1,7 @@
 import Foundation
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
 
 /// Optional local voice profile. It only lowers the chance that the TV or another person is taken for the user.
 /// It is never used to approve anything: approvals always need a click in a dialog.
