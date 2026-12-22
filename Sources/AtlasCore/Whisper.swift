@@ -207,9 +207,10 @@ public enum WhisperRequest {
     }
 
     /// A server already on the port is reused only if it runs the same model with the same wake setting.
-    public static func healthMatches(_ data: Data, model: String, wake: Bool) -> Bool {
+    public static func healthMatches(_ data: Data, model: String, wake: Bool, speaker: Bool = false) -> Bool {
         guard let health = try? JSONDecoder().decode(JSONValue.self, from: data) else { return false }
         return health["model"]?.stringValue == model && (health["wake"]?.boolValue ?? false) == wake
+            && (health["speaker"]?.boolValue ?? false) == speaker && health["version"]?.doubleValue == Double(serverVersion)
     }
 
     public static func parseScore(_ data: Data) -> Double? {

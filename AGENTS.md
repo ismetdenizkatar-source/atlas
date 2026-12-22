@@ -31,5 +31,5 @@ Dosya ya da alan üzerinde çalışmaya başlayınca buraya bir satır ekle, bit
 - Test: `swift test` (çekirdek mantık Linux'ta da çalışır). Uygulama: `scripts/build-app.sh` (macOS).
 - `Sources/AtlasCore`: test edilen saf mantık (Claude istemcisi, araç döngüsü, kişilik, Whisper/Piper yardımcıları, müzik kataloğu).
 - `Sources/ATLAS`: AppKit uygulaması ve Mac yan etkileri (mikrofon, ses, AppleScript, Erişilebilirlik, Brave).
-- `Resources`: `Info.plist`, `atlas_whisper.py` (Whisper + isteğe bağlı `/wake`), `setup-voice.sh`, `setup-listen.sh`, `setup-wake.sh`.
+- `Resources`: `Info.plist`, `atlas_whisper.py` (Whisper + isteğe bağlı `/wake` ve `/speaker`), `setup-voice.sh`, `setup-listen.sh`, `setup-wake.sh`, `setup-speaker.sh`.
 - Tasarım ve planlar: `docs/superpowers/`; Mac'te elle test adımları: `M6.md`.

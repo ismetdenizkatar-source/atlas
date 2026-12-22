@@ -287,6 +287,14 @@ public final class Conversation {
             onToolUse?("brave", result.text)
             return (result.text, ["[İşlem: brave → Video denetimi]"])
         }
+        // Seek, speed, mute, next, fullscreen: only for a playing video, or when the sentence names the video.
+        if executor is SessionContext, let action = VideoAction.parse(requestText),
+           (executor as? MediaState)?.videoActive == true || WakeWord.fold(requestText).contains("video") {
+            try Task.checkCancellation()
+            let result = await executor.run("brave", input: ["islem": .string(action.tool.name), "deger": .string(action.tool.value)])
+            onToolUse?("brave", result.text)
+            return (result.text, ["[İşlem: brave → Video denetimi]"])
+        }
         if let status = executor as? MusicAccessStatus,
            let reply = M6.accessibilityReply(requestText, recentMusic:recent, trusted:status.accessibilityTrusted) {
             return (reply,[])

@@ -12,6 +12,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private let tools = MacToolExecutor()
     private let updater = Updater()
     private var listeningItem: NSMenuItem?
+    private var guestItem: NSMenuItem?
+    private lazy var floating = FloatingOrb(source: chat.orb)
 
     private let conversationLog = ConversationLog(url: FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
         .appendingPathComponent("ATLAS/conversations.json"))
@@ -36,6 +38,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         settingsWindow.onConnected = { [weak self] in self?.openChat() }
         chat.onNeedSettings = { [weak self] in self?.openSettings() }
         chat.onTalk = { [weak self] in self?.voice.toggleTalk() }
+        floating.onClick = { [weak self] in self?.voice.toggleTalk() }
+        floating.onDoubleClick = { [weak self] in self?.openChat() }
+        floating.setVisible(settings.floatingOrb)
+        tools.knownArtists = { [weak self] in
+            self?.dictionary.entries.filter { $0.kind.map { $0.lowercased().hasPrefix("sanat") } ?? false }.map(\.meant) ?? []
+        }
+        tools.onRunning = { [weak self] in self?.chat.orb.update("İşlem yapıyorum…") }
+        settingsWindow.preferences = tools.memory
+        settingsWindow.voice = voice
+        settingsWindow.onOpenMemory = { [weak self] in self?.openMemory() }
+        settingsWindow.onOpenDictionary = { [weak self] in self?.openDictionary() }
+        settingsWindow.onCheckUpdates = { [weak self] in self?.checkUpdates() }
+        settingsWindow.updateStatus = { [weak self] in self?.updater.status ?? "" }
+        settingsWindow.healthText = { [weak self] in self?.healthReport() ?? "" }
+        settingsWindow.onAppearanceChanged = { [weak self] in
+            guard let self else { return }
+            self.floating.setVisible(self.settings.floatingOrb)
+            self.guestItem?.state = self.settings.guestMode ? .on : .off
+        }
         settingsWindow.onTestVoice = { [weak self] in self?.voice.testVoice() }
         settingsWindow.onVoiceInstalled = { [weak self] in
             self?.voice.speaker.shutdown()
@@ -143,6 +164,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let listening = item("Dinleme Modu (\"Atlas\")", #selector(toggleListening), "")
         listeningItem = listening
         menu.addItem(listening)
+        let guest = item("Misafir Modu", #selector(toggleGuest), "")
+        guest.state = settings.guestMode ? .on : .off
+        guest.toolTip = "Açıkken ATLAS herkesin sesini dinler. Yalnızca ses profili kullanıyorsan fark eder."
+        guestItem = guest
+        menu.addItem(guest)
         menu.addItem(item("Sabah Özeti", #selector(morningBriefing), ""))
         menu.addItem(.separator())
         menu.addItem(item("Hafıza…", #selector(openMemory), ""))
@@ -227,15 +253,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     @objc func openMemory() { tools.editMemory() }
     @objc func openHealth() {
+        openSettings()
+        settingsWindow.select(.performance)
+    }
+
+    @objc func toggleGuest() {
+        settings.guestMode.toggle()
+        guestItem?.state = settings.guestMode ? .on : .off
+        settingsWindow.refresh()
+        chat.append("BİLGİ", settings.guestMode ? "Misafir modu açık. Herkesin sesini dinliyorum." : "Misafir modu kapalı.")
+    }
+
+    private func healthReport() -> String {
         let info = voice.healthInfo
-        let alert = NSAlert()
-        alert.messageText = "Sağlık ve Performans"
-        alert.informativeText = Diagnostics.report(version: AtlasInfo.version, voiceMode: settings.voiceMode,
-                                                   memoryCount: memoryStore.records.count, dictionaryCount: dictionary.entries.count,
-                                                   listening: info.listening, latency: info.latency)
-        alert.addButton(withTitle: "Tamam")
-        NSApp.activate(ignoringOtherApps: true)
-        alert.runModal()
+        return HealthReport.text(settings: settings, voice: voice, conversation: chat.conversation, tools: tools, updateStatus: updater.status)
+            + "\n\n" + Diagnostics.report(version: AtlasInfo.version + " (" + updater.currentBuild + ")", voiceMode: settings.voiceMode,
+                                          memoryCount: memoryStore.records.count, dictionaryCount: dictionary.entries.count,
+                                          listening: info.listening, latency: info.latency)
     }
     @objc func openDictionary() { DictionaryCenter(dictionary: dictionary).run() }
 

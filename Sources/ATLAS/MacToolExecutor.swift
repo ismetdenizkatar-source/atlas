@@ -15,6 +15,8 @@ final class MacToolExecutor: ToolExecutor, SessionContext, MusicAccessStatus, Me
     var onTimerFinished: ((String) -> Void)?
     let memory = Preferences(.standard)
     var memoryStore: MemoryStore?
+    var knownArtists: (() -> [String])?
+    var onRunning: (() -> Void)?
     var currentConversation: (() -> Conversation?)?
     private var snapshot: Target?
     private var previewImage: NSImage?
@@ -35,6 +37,7 @@ final class MacToolExecutor: ToolExecutor, SessionContext, MusicAccessStatus, Me
 
     func run(_ name: String, input: JSONValue) async -> ToolOutcome {
         guard !cancelled, !Task.isCancelled else { return .error("İptal edildi.") }
+        onRunning?()
         switch name {
         case "brave": return await browser(input)
         case "ekran": return capture()
@@ -198,7 +201,7 @@ final class MacToolExecutor: ToolExecutor, SessionContext, MusicAccessStatus, Me
             return .error("Baştan oynatma doğrulanamadı.")
         case "cal":
             if let playlist = ToolArgs.string(input, "playlist") {
-                return playPlaylist(M6.playlist(playlist), nowPlaying: nowPlaying)
+                return playPlaylist(playlist, nowPlaying: nowPlaying)
             }
             if let query = ToolArgs.string(input, "sorgu") {
                 return await playQuery(M6.cleanSong(query), nowPlaying: nowPlaying)
@@ -248,26 +251,92 @@ final class MacToolExecutor: ToolExecutor, SessionContext, MusicAccessStatus, Me
         }
     }
 
-    private func playPlaylist(_ name: String, nowPlaying: String) -> ToolOutcome {
+    /// Names of every playlist, including ones added from Apple Music. System lists (Library, folders) are left out.
+    private func playlistNames() -> ScriptResult {
+        func script(_ filter: String) -> String {
+            "tell application \"Music\"\nset found to name of \(filter)\nset AppleScript's text item delimiters to linefeed\nreturn found as text\nend tell"
+        }
+        let all = appleScript(script("(every playlist whose special kind is none)"), app: "Müzik")
+        if case .success(let text) = all, !text.isEmpty { return all }
+        return appleScript(script("every user playlist"), app: "Müzik")
+    }
+
+    private func playPlaylist(_ spoken: String, nowPlaying: String) -> ToolOutcome {
+        let names: [String]
+        switch playlistNames() {
+        case .failure(let message): return .error(message)
+        case .success(let text): names = text.split(whereSeparator: \.isNewline).map(String.init)
+        }
+        let name: String
+        switch PlaylistMatcher.find(spoken, in: names) {
+        case .one(let found): name = found
+        case .many(let options): return .ok("Birden çok playlist uyuyor: " + options.joined(separator: ", ") + ". Hangisini açayım?")
+        case .missing: return .error("\"\(spoken)\" adında bir playlist bulamadım. Toplam \(names.count) playlist'e baktım.")
+        }
         let script = """
         tell application "Music"
-        set matches to (every user playlist whose name is \(ToolArgs.appleScriptString(name)))
-        if matches is {} then set matches to (every user playlist whose name contains \(ToolArgs.appleScriptString(name)))
-        if matches is {} then return "YOK"
-        if (count of matches) > 1 then return "COK"
-        set desiredID to persistent ID of item 1 of matches
-        play item 1 of matches
+        set wanted to first playlist whose name is \(ToolArgs.appleScriptString(name))
+        set desiredID to persistent ID of wanted
+        play wanted
         delay 1
         if persistent ID of current playlist is not desiredID then return ""
         \(nowPlaying)
         end tell
         """
         switch appleScript(script, app: "Müzik") {
-        case .success("COK"): return .error("Birden çok liste eşleşti. Hangisini açayım?")
-        case .success("YOK"): return .error("\"\(name)\" adında bir playlist bulamadım.")
         case .success(let track) where !track.isEmpty: return .ok("\"\(name)\" playlist'i çalıyor: \(track)")
-        case .success: return .error("\"\(name)\" playlist'i bulundu ama çalmaya başlamadı; boş olabilir.")
+        case .success: return .error("\"\(name)\" playlist'i bulundu ama çalmaya başladığını doğrulayamadım; boş olabilir.")
         case .failure(let message): return .error(message)
+        }
+    }
+
+    /// Artists the user already listens to: recent songs, the personal dictionary, and the Music library.
+    private func familiarOption(_ options: [SongOption]) -> SongOption? {
+        let known = memory.favorites.compactMap { $0.components(separatedBy: " — ").last } + (knownArtists?() ?? [])
+        if let option = SongOption.familiar(options, artists: known) { return option }
+        guard !options.isEmpty else { return nil }
+        var inLibrary: [String] = []
+        var asked = Set<String>()
+        for option in options.prefix(8) where asked.insert(option.artist).inserted {
+            let script = "tell application \"Music\" to return (exists (first track of library playlist 1 whose artist is \(ToolArgs.appleScriptString(option.artist)))) as text"
+            if case .success("true") = appleScript(script, app: "Müzik") { inLibrary.append(option.artist) }
+        }
+        return SongOption.familiar(options, artists: inLibrary)
+    }
+
+    /// Runs a fixed control on the open YouTube video and reports only what the page confirms.
+    private func controlVideo(_ action: VideoAction) async -> ToolOutcome {
+        guard let active = brave(activeURLScript) else { return browserFailure }
+        guard case .video(let id)? = M6.youtubePage(active) else { return .error("Etkin Brave sekmesinde açık bir YouTube videosu bulamadım.") }
+        let body: String
+        switch action {
+        case .seek(let seconds):
+            body = "const t=Math.max(0,Math.min(v.duration||1e9,v.currentTime+(\(seconds))));v.currentTime=t;return Math.abs(v.currentTime-t)<2?'ok':'';"
+        case .restart: body = "v.currentTime=0;v.play().catch(()=>{});return v.currentTime<2?'ok':'';"
+        case .mute(let on): body = "v.muted=\(on);return v.muted===\(on)?'ok':'';"
+        case .speed(let rate): body = "v.playbackRate=\(rate);return v.playbackRate===\(rate)?'ok':'';"
+        case .next: body = "const b=document.querySelector('.ytp-next-button');if(!b)return '';b.click();return 'ok';"
+        case .fullscreen: body = "if(document.fullscreenElement)return 'ok';const b=document.querySelector('.ytp-fullscreen-button');if(!b)return '';b.click();return 'ok';"
+        }
+        let code = "(()=>{if(new URL(location.href).searchParams.get('v')!=='\(id)')return '';const v=document.querySelector('video.html5-main-video, video');if(!v)return '';\(body)})()"
+        guard let result = runJS(code) else { return .error(MusicReply.youtubeNeedsJavaScript) }
+        guard result == "ok" else { return .error("Videoda bu işlemi yapamadım.") }
+        switch action {
+        case .seek(let seconds): return .ok("Video \(abs(seconds)) saniye \(seconds > 0 ? "ileri" : "geri") sarıldı.")
+        case .restart: videoStateChanged(true); return .ok("Video baştan başladı.")
+        case .mute(let on): return .ok(on ? "Videonun sesi kapatıldı." : "Videonun sesi açıldı.")
+        case .speed(let rate): return .ok("Oynatma hızı \(String(format: "%g", rate).replacingOccurrences(of: ".", with: ",")) kat.")
+        case .next:
+            for _ in 0..<16 {
+                try? await Task.sleep(nanoseconds: 250_000_000)
+                guard !Task.isCancelled, !cancelled else { return denied() }
+                if let now = brave(activeURLScript), case .video(let other)? = M6.youtubePage(now), other != id { return await youtubePlayback(now) }
+            }
+            return .error("Sonraki videoya geçildiğini doğrulayamadım.")
+        case .fullscreen:
+            try? await Task.sleep(nanoseconds: 500_000_000)
+            return runJS("document.fullscreenElement ? 'ok' : ''") == "ok" ? .ok("Video tam ekran.")
+                : .error("Brave, tam ekranı dışarıdan açtırmadı. Videodayken F tuşuna basman yeterli.")
         }
     }
 
@@ -275,14 +344,14 @@ final class MacToolExecutor: ToolExecutor, SessionContext, MusicAccessStatus, Me
         guard let content = ToolArgs.string(input, "icerik") else { return .error("Ne listeleyeceğim söylenmedi.") }
         let body: String
         if content == "playlistler" {
-            body = "set found to name of every user playlist"
+            body = ""
         } else if let genre = ToolArgs.string(input, "tarz") {
             body = "set found to artist of (every track of library playlist 1 whose genre contains \(ToolArgs.appleScriptString(genre)))"
         } else {
             body = "set found to artist of every track of library playlist 1"
         }
         let script = "tell application \"Music\"\n\(body)\nset AppleScript's text item delimiters to linefeed\nreturn found as text\nend tell"
-        switch appleScript(script, app: "Müzik") {
+        switch content == "playlistler" ? playlistNames() : appleScript(script, app: "Müzik") {
         case .failure(let message):
             return .error(message)
         case .success(let text):
@@ -599,8 +668,14 @@ extension MacToolExecutor {
             submitted = await submitMusicSearch(query)
         }
         let opened = ProcessInfo.processInfo.systemUptime
-        let result = await lookup
+        var result = await lookup
         guard !Task.isCancelled, !cancelled else { return denied() }
+        if case .choices(let options) = result, let option = familiarOption(options),
+           case .track(let title, let artist, let url) = await M6.appleCatalog(option.query),
+           M6.playingMatches(title: title, artist: artist, reported: option.title + " — " + option.artist) {
+            guard !Task.isCancelled, !cancelled else { return denied() }
+            result = .track(title, artist, url)
+        }
         switch result {
         case .choices(let options):
             var reply = ToolOutcome.ok(SongOption.question(options))
@@ -776,6 +851,10 @@ extension MacToolExecutor {
         let action = ToolArgs.string(input,"islem") ?? ""
         let value = ToolArgs.string(input,"deger")?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         let failure = browserFailure
+        if VideoAction.toolNames.contains(action) {
+            guard let control = VideoAction.from(tool: action, value: value) else { return .error("Bu video ayarı geçersiz.") }
+            return await controlVideo(control)
+        }
         guard let app = NSWorkspace.shared.urlForApplication(withBundleIdentifier:"com.brave.Browser") else { return .error("Brave bulunamadı.") }
         let getURL = activeURLScript
         if ["ac","ara","youtube","oynat"].contains(action) && !(action == "oynat" && value.isEmpty) {

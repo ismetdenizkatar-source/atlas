@@ -4,7 +4,7 @@ import Foundation
 public final class Settings {
     static let userNameKey = "userName"
 
-    private let defaults: UserDefaults
+    let defaults: UserDefaults
     private let secrets: SecretStore
 
     public init(defaults: UserDefaults, secrets: SecretStore) {
