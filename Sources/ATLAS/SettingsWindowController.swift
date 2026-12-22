@@ -47,6 +47,7 @@ final class SettingsWindowController: NSWindowController, NSTableViewDataSource,
     private let voicePopup = NSPopUpButton()
     private let speedPopup = NSPopUpButton()
     private let modePopup = NSPopUpButton()
+    private let tonePopup = NSPopUpButton()
     private let volumeSlider = NSSlider(value: 1, minValue: 0.2, maxValue: 1, target: nil, action: nil)
     private let installButton = NSButton(title: "Sesi Kur", target: nil, action: nil)
     private let installLabel = NSTextField(wrappingLabelWithString: "")
@@ -122,6 +123,9 @@ final class SettingsWindowController: NSWindowController, NSTableViewDataSource,
         speedPopup.addItems(withTitles: VoiceSpeed.allCases.map(\.displayName))
         speedPopup.target = self
         speedPopup.action = #selector(voiceChanged)
+        tonePopup.addItems(withTitles: VoiceTone.allCases.map(\.displayName))
+        tonePopup.target = self
+        tonePopup.action = #selector(voiceChanged)
         modePopup.addItems(withTitles: VoiceMode.allCases.map(\.displayName))
         modePopup.target = self
         modePopup.action = #selector(voiceChanged)
@@ -133,7 +137,7 @@ final class SettingsWindowController: NSWindowController, NSTableViewDataSource,
         installLabel.font = .systemFont(ofSize: 11)
         installLabel.textColor = .secondaryLabelColor
 
-        let voiceRow = NSStackView(views: [NSTextField(labelWithString: "Ses:"), voicePopup, NSTextField(labelWithString: "Hız:"), speedPopup])
+        let voiceRow = NSStackView(views: [NSTextField(labelWithString: "Ses:"), voicePopup, NSTextField(labelWithString: "Hız:"), speedPopup, NSTextField(labelWithString: "Tonlama:"), tonePopup])
         voiceRow.spacing = 8
         let modeRow = NSStackView(views: [NSTextField(labelWithString: "Konuşma modu:"), modePopup])
         modeRow.spacing = 8
@@ -458,6 +462,7 @@ final class SettingsWindowController: NSWindowController, NSTableViewDataSource,
         result.stringValue = ""
         voicePopup.selectItem(at: VoiceChoice.allCases.firstIndex(of: settings.voice) ?? 0)
         speedPopup.selectItem(at: VoiceSpeed.allCases.firstIndex(of: settings.speed) ?? 1)
+        tonePopup.selectItem(at: VoiceTone.allCases.firstIndex(of: settings.tone) ?? 0)
         modePopup.selectItem(at: VoiceMode.allCases.firstIndex(of: settings.voiceMode) ?? 0)
         volumeSlider.doubleValue = settings.speechVolume
         listenModelPopup.selectItem(at: WhisperModel.allCases.firstIndex(of: settings.whisperModel) ?? 0)
@@ -633,6 +638,7 @@ final class SettingsWindowController: NSWindowController, NSTableViewDataSource,
     @objc private func voiceChanged() {
         settings.voice = VoiceChoice.allCases[max(0, voicePopup.indexOfSelectedItem)]
         settings.speed = VoiceSpeed.allCases[max(0, speedPopup.indexOfSelectedItem)]
+        settings.tone = VoiceTone.allCases[max(0, tonePopup.indexOfSelectedItem)]
         settings.voiceMode = VoiceMode.allCases[max(0, modePopup.indexOfSelectedItem)]
         settings.speechVolume = volumeSlider.doubleValue
     }

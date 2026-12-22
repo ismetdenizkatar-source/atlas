@@ -1,5 +1,32 @@
 import XCTest
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
 @testable import AtlasCore
+
+final class M812PersonaAndToneTests: XCTestCase {
+    func testPersonaCoversTheFullList() {
+        let p = Persona.systemPrompt(userName: "Deniz", now: Date(), timeZone: .current, spoken: false)
+        for needle in ["espri yapabilirsin", "anladığını kendi sözleriyle", "son kararı kullanıcıya bırak", "Gereksiz özür dileme",
+                       "ikinci bağımsız kaynakla", "eskiyse eski olduğunu belirt", "AirDeck"] {
+            XCTAssertTrue(p.contains(needle), needle)
+        }
+    }
+
+    func testToneChangesOnlyWhenChosen() throws {
+        func body(_ tone: VoiceTone) throws -> JSONValue {
+            let request = PiperRequest.synthesize(text: "Merhaba", voice: .dfki, speed: .normal, tone: tone, port: 5591)
+            return try JSONDecoder().decode(JSONValue.self, from: try XCTUnwrap(request.httpBody))
+        }
+        XCTAssertNil(try body(.natural)["noise_scale"])
+        let calm = try XCTUnwrap(try body(.calm)["noise_scale"]?.doubleValue), lively = try XCTUnwrap(try body(.lively)["noise_scale"]?.doubleValue)
+        XCTAssertLessThan(calm, lively)
+        let s = Settings(defaults: UserDefaults(suiteName: "tone-\(UUID().uuidString)")!, secrets: MemorySecretStore())
+        XCTAssertEqual(s.tone, .natural)
+        s.tone = .lively
+        XCTAssertEqual(s.tone, .lively)
+    }
+}
 
 final class M812AirDeckTests: XCTestCase {
     /// A simple upright hand: palm length 0.2, fingers extended or curled back to the palm.

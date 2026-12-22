@@ -51,20 +51,23 @@ final class PiperSpeaker: NSObject, Speaker, AVAudioPlayerDelegate {
     private var watchdog: Task<Void,Never>?
     var onGreetingStart: (() -> Void)?
 
+    private var greetingTone: VoiceTone = .natural
+
     func prepareGreeting() {
         guard isInstalled, preparingGreeting == nil else { return }
-        let voice = settings.voice, speed = settings.speed, epoch = serverEpoch
-        if greeting?.voice == voice, greeting?.speed == speed { return }
+        let voice = settings.voice, speed = settings.speed, tone = settings.tone, epoch = serverEpoch
+        if greeting?.voice == voice, greeting?.speed == speed, greetingTone == tone { return }
         preparingGreeting = Task { [weak self] in
             guard let self, !Task.isCancelled else { return }
             defer { if self.serverEpoch == epoch { self.preparingGreeting = nil } }
             guard await self.ensureServer(), !Task.isCancelled,
-                  self.settings.voice == voice, self.settings.speed == speed,
+                  self.settings.voice == voice, self.settings.speed == speed, self.settings.tone == tone,
                   let data = await self.synthesize(VoiceLoop.efendim),
                   !Task.isCancelled, self.serverEpoch == epoch,
                   let audio = try? AVAudioPlayer(data:data),
                   audio.duration.isFinite, audio.duration > 0, audio.duration < 4 else { return }
             self.greeting = (voice,speed,data)
+            self.greetingTone = tone
         }
     }
 
@@ -74,7 +77,7 @@ final class PiperSpeaker: NSObject, Speaker, AVAudioPlayerDelegate {
         stopped = false
         onSpeech?(text)
         if text == VoiceLoop.efendim {
-            if let greeting, greeting.voice == settings.voice, greeting.speed == settings.speed,
+            if let greeting, greeting.voice == settings.voice, greeting.speed == settings.speed, greetingTone == settings.tone,
                await play(greeting.data, greeting:true) { return }
             guard turn == generation, !stopped else { return }
             prepareGreeting()
@@ -195,7 +198,7 @@ final class PiperSpeaker: NSObject, Speaker, AVAudioPlayerDelegate {
     }
 
     private func synthesize(_ chunk: String) async -> Data? {
-        let request = PiperRequest.synthesize(text: chunk, voice: settings.voice, speed: settings.speed, port: PiperPaths.port)
+        let request = PiperRequest.synthesize(text: chunk, voice: settings.voice, speed: settings.speed, tone: settings.tone, port: PiperPaths.port)
         guard let result = try? await session.data(for: request),
               (result.1 as? HTTPURLResponse)?.statusCode == 200,
               !result.0.isEmpty else { return nil }
