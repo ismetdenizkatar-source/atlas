@@ -17,7 +17,7 @@
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>
-	<string>2.0.0-m8.11</string>
+	<string>2.0.0-m8.12</string>
 	<key>CFBundleVersion</key>
 	<string>300</string>
 	<key>LSMinimumSystemVersion</key>
@@ -38,6 +38,8 @@
 	<string>ATLAS, istediğinde hatırlatıcılarını okur ve onayınla yeni hatırlatıcı ekler.</string>
 	<key>NSRemindersFullAccessUsageDescription</key>
 	<string>ATLAS, istediğinde hatırlatıcılarını okur ve onayınla yeni hatırlatıcı ekler.</string>
+	<key>NSCameraUsageDescription</key>
+	<string>AirDeck açıkken el hareketlerini görmek için kamerayı kullanır. Görüntü bu Mac'te işlenir, kaydedilmez ve gönderilmez.</string>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>ATLAS seninle konuşabilmek için mikrofonu kullanır. Ses kaydı dosyaya yazılmaz.</string>
 	<key>NSSpeechRecognitionUsageDescription</key>

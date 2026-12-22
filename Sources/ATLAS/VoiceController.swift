@@ -298,6 +298,19 @@ final class VoiceController {
             : "Profil oluşturulamadı (\(prints.count) örnek duyuldu). Sessiz bir odada, tek başına tekrar dene."
     }
 
+    var isSpeaking: Bool { speaking }
+
+    /// A gesture may only stop ATLAS's own voice; it never starts or cancels a request.
+    func silence() {
+        guard speaking else { return }
+        if let loop { loop.interruptSpeech() } else { speaker.stop() }
+    }
+
+    /// Puts the real listening state back after a tool ran outside a conversation.
+    func refreshStatus() {
+        if isActive, !speaking { showInputState() } else if !isActive { chat.setStatus("Hazır") }
+    }
+
     func testVoice() {
         Task { await speaker.speak("Merhaba, ben ATLAS. Bu bir ses denemesi.") }
     }

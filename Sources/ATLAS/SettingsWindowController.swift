@@ -32,6 +32,9 @@ final class SettingsWindowController: NSWindowController, NSTableViewDataSource,
     private let speakerLabel = NSTextField(wrappingLabelWithString: "")
     private let speakerRunner = ScriptRunner()
     private let musicCheckbox = NSButton(checkboxWithTitle: "Son 16 parçayı öneriler ve sanatçı seçimi için hatırla", target: nil, action: nil)
+    private let airDeckCheckbox = NSButton(checkboxWithTitle: "AirDeck'i aç (kamerayı kullanır)", target: nil, action: nil)
+    private let airDeckLabel = NSTextField(wrappingLabelWithString: "Durum: kapalı")
+    private var slotPopups: [AirDeckSlot: NSPopUpButton] = [:]
     private let permissionLabel = NSTextField(wrappingLabelWithString: "")
     private let healthLabel = NSTextField(wrappingLabelWithString: "")
     private let updateLabel = NSTextField(wrappingLabelWithString: "")
@@ -175,7 +178,7 @@ final class SettingsWindowController: NSWindowController, NSTableViewDataSource,
         listenRow.spacing = 8
 
         secondsPopup.addItems(withTitles: Self.secondChoices.map { "\($0) saniye" })
-        for control in [secondsPopup, onlyMeCheckbox, guestCheckbox, orbCheckbox, musicCheckbox] as [NSControl] {
+        for control in [secondsPopup, onlyMeCheckbox, guestCheckbox, orbCheckbox, musicCheckbox, airDeckCheckbox] as [NSControl] {
             control.target = self
             control.action = #selector(extrasChanged)
         }
@@ -193,7 +196,7 @@ final class SettingsWindowController: NSWindowController, NSTableViewDataSource,
             self.refreshSpeaker()
             if ok { self.onListenChanged?() } else { self.speakerLabel.stringValue = "Kurulum tamamlanamadı. Son mesaj: \(last)" }
         }
-        for small in [speakerLabel, permissionLabel, updateLabel] {
+        for small in [airDeckLabel, speakerLabel, permissionLabel, updateLabel] {
             small.font = .systemFont(ofSize: 12)
             small.textColor = .secondaryLabelColor
         }
@@ -206,6 +209,17 @@ final class SettingsWindowController: NSWindowController, NSTableViewDataSource,
             let b = button(item.name + " ayarını aç", #selector(openPermission(_:)))
             b.identifier = NSUserInterfaceItemIdentifier(item.pane)
             return b
+        }
+
+        let slotRows: [NSView] = AirDeckSlot.allCases.map { slot in
+            let popup = NSPopUpButton()
+            popup.addItems(withTitles: AirDeckAction.allCases.map(\.title))
+            popup.target = self
+            popup.action = #selector(extrasChanged)
+            slotPopups[slot] = popup
+            let name = NSTextField(labelWithString: slot.title + ":")
+            name.widthAnchor.constraint(equalToConstant: 60).isActive = true
+            return row([name, popup])
         }
 
         let content2: [SettingsCategory: [NSView]] = [
@@ -224,7 +238,9 @@ final class SettingsWindowController: NSWindowController, NSTableViewDataSource,
                         note("Bir düzeltme iki kez görülmeden kural olmaz. Yanlış öğrenilen satırı silmen yeterli.")],
             .media: [label("Müzik"), musicCheckbox,
                      note("Aynı adlı şarkıyı birkaç kişi söylüyorsa ATLAS önce dinlediğin sanatçılara, sözlüğündeki sanatçılara ve Müzik kütüphanene bakar; emin olamazsa sorar."),
-                     label("Video"), note("Açık YouTube videosunda: “30 saniye ileri sar”, “hızı 1.5 yap”, “sesi kapat”, “sonraki videoya geç”, “videoyu baştan başlat”.")],
+                     label("Video"), note("Açık YouTube videosunda: “30 saniye ileri sar”, “hızı 1.5 yap”, “sesi kapat”, “sonraki videoya geç”, “videoyu baştan başlat”."),
+                     label("AirDeck: el hareketleri"), airDeckCheckbox, airDeckLabel,
+                     note("Açık avucunu kameraya bir saniyeye yakın sabit tut: dairesel panel açılır. Elini bir yöne götür ve yumruk yap: o yöndeki işlem çalışır. Seste yumruğu tutarsan devam eder. ATLAS konuşurken açık avuç onu susturur. Görüntü Mac'ten çıkmaz ve kaydedilmez. Kamera yalnızca bu kutu işaretliyken açıktır.")] + slotRows,
             .privacy: [label("Mac'inden ne çıkar?"),
                        note("Ses kaydın çıkmaz: tanıma ve konuşma bu Mac'te yapılır. Yazıya dönen isteğin ve ilgili hafıza kayıtları cevap için Claude'a gider. Şarkı adı Apple kataloğunda aranır. Ekran görüntüsü yalnızca onaylarsan gönderilir."),
                        label("Ses profili"), note("Yalnızca bu Mac'te sayısal bir parmak izi olarak durur, kayıt saklanmaz. Hiçbir işlemi tek başına onaylamaz."),
@@ -381,12 +397,16 @@ final class SettingsWindowController: NSWindowController, NSTableViewDataSource,
         settings.onlyMyVoice = onlyMeCheckbox.state == .on
         settings.guestMode = guestCheckbox.state == .on
         preferences?.learnMusic = musicCheckbox.state == .on
+        settings.airDeck = airDeckCheckbox.state == .on
+        for (slot, popup) in slotPopups { settings.setAirDeckAction(AirDeckAction.allCases[max(0, popup.indexOfSelectedItem)], for: slot) }
         onAppearanceChanged?()
         if sender === secondsPopup {
             settings.conversationSeconds = Self.secondChoices[max(0, secondsPopup.indexOfSelectedItem)]
             onListenChanged?()
         }
     }
+
+    func showAirDeck(_ status: String) { airDeckLabel.stringValue = "Durum: " + status }
 
     private func refreshSpeaker() {
         guard !speakerRunner.isRunning else { return }
@@ -446,6 +466,8 @@ final class SettingsWindowController: NSWindowController, NSTableViewDataSource,
         briefingCheckbox.state = settings.morningBriefing ? .on : .off
         wakeCheckbox.state = settings.heyAtlasModel ? .on : .off
         orbCheckbox.state = settings.floatingOrb ? .on : .off
+        airDeckCheckbox.state = settings.airDeck ? .on : .off
+        for (slot, popup) in slotPopups { popup.selectItem(at: AirDeckAction.allCases.firstIndex(of: settings.airDeckAction(slot)) ?? 0) }
         onlyMeCheckbox.state = settings.onlyMyVoice ? .on : .off
         guestCheckbox.state = settings.guestMode ? .on : .off
         musicCheckbox.state = preferences?.learnMusic == true ? .on : .off

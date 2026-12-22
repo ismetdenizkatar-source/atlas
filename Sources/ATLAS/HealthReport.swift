@@ -13,8 +13,15 @@ enum HealthReport {
         case .notDetermined: microphone = "henüz sorulmadı"
         default: microphone = "kapalı"
         }
+        let camera: String
+        switch AVCaptureDevice.authorizationStatus(for: .video) {
+        case .authorized: camera = "açık ✓"
+        case .notDetermined: camera = "henüz sorulmadı"
+        default: camera = "kapalı"
+        }
         return [
             ("Mikrofon", microphone, "Privacy_Microphone"),
+            ("Kamera (yalnızca AirDeck)", camera, "Privacy_Camera"),
             ("Erişilebilirlik", AXIsProcessTrusted() ? "açık ✓" : "kapalı", "Privacy_Accessibility"),
             ("Ekran Kaydı", CGPreflightScreenCaptureAccess() ? "açık ✓" : "kapalı", "Privacy_ScreenCapture"),
             ("Otomasyon (Müzik, Brave, Spotify)", "macOS bunu önceden bildirmez, ilk kullanımda sorar", "Privacy_Automation"),

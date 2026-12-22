@@ -126,6 +126,22 @@ final class MacToolExecutor: ToolExecutor, SessionContext, MusicAccessStatus, Me
         onPlayback?(applePlaying || videoPlaying)
     }
 
+    private var lastWasVideo = false
+
+    /// One button for "whatever is playing": the video if a video plays, otherwise the Music app or Spotify.
+    func togglePlayback() async -> ToolOutcome {
+        if videoActive {
+            lastWasVideo = true
+            return await run("brave", input: ["islem": "duraklat"])
+        }
+        if applePlaying {
+            lastWasVideo = false
+            return await run("muzik", input: ["islem": "duraklat"])
+        }
+        if lastWasVideo { return await run("brave", input: ["islem": "devam"]) }
+        return await run("muzik", input: ["islem": "cal"])
+    }
+
     func duckMusic(_ lower: Bool) {
         // A YouTube video in Brave has no volume Apple Event; lower the Mac's output for a moment instead.
         if lower, videoActive, temporarySystemVolume == nil { duckSystem(true); return }

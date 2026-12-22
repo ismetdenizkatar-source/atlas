@@ -13,6 +13,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private let updater = Updater()
     private var listeningItem: NSMenuItem?
     private var guestItem: NSMenuItem?
+    private lazy var airDeck = AirDeckController(settings: settings)
+    private var airDeckItem: NSMenuItem?
     private lazy var floating = FloatingOrb(source: chat.orb)
 
     private let conversationLog = ConversationLog(url: FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
@@ -45,6 +47,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             self?.dictionary.entries.filter { $0.kind.map { $0.lowercased().hasPrefix("sanat") } ?? false }.map(\.meant) ?? []
         }
         tools.onRunning = { [weak self] in self?.chat.orb.update("İşlem yapıyorum…") }
+        airDeck.isSpeaking = { [weak self] in self?.voice.isSpeaking ?? false }
+        airDeck.silence = { [weak self] in self?.voice.silence() }
+        airDeck.perform = { [weak self] action in await self?.airDeckAction(action) }
+        airDeck.onStatus = { [weak self] text in self?.settingsWindow.showAirDeck(text) }
         settingsWindow.preferences = tools.memory
         settingsWindow.voice = voice
         settingsWindow.onOpenMemory = { [weak self] in self?.openMemory() }
@@ -56,6 +62,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             guard let self else { return }
             self.floating.setVisible(self.settings.floatingOrb)
             self.guestItem?.state = self.settings.guestMode ? .on : .off
+            self.airDeckItem?.state = self.settings.airDeck ? .on : .off
+            self.airDeck.refresh()
         }
         settingsWindow.onTestVoice = { [weak self] in self?.voice.testVoice() }
         settingsWindow.onVoiceInstalled = { [weak self] in
@@ -91,6 +99,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         rebuildConversation()
         if settings.hasKey { openChat() } else { openSettings() }
         if settings.listenOnLaunch { voice.autoStart() }
+        airDeck.refresh()
         NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(didWake),
             name: NSWorkspace.didWakeNotification, object: nil)
         scheduleBriefingCheck(after: 8)
@@ -169,6 +178,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         guest.toolTip = "Açıkken ATLAS herkesin sesini dinler. Yalnızca ses profili kullanıyorsan fark eder."
         guestItem = guest
         menu.addItem(guest)
+        let deck = item("AirDeck (kamerayla el kontrolü)", #selector(toggleAirDeck), "")
+        deck.state = settings.airDeck ? .on : .off
+        airDeckItem = deck
+        menu.addItem(deck)
         menu.addItem(item("Sabah Özeti", #selector(morningBriefing), ""))
         menu.addItem(.separator())
         menu.addItem(item("Hafıza…", #selector(openMemory), ""))
@@ -248,6 +261,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationWillTerminate(_ notification: Notification) {
         voice.shutdown()
+        airDeck.stop()
         tools.mcp.stopAll()
     }
 
@@ -255,6 +269,32 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     @objc func openHealth() {
         openSettings()
         settingsWindow.select(.performance)
+    }
+
+    @objc func toggleAirDeck() {
+        settings.airDeck.toggle()
+        airDeckItem?.state = settings.airDeck ? .on : .off
+        airDeck.refresh()
+        settingsWindow.refresh()
+    }
+
+    private func airDeckAction(_ action: AirDeckAction) async {
+        if action == .talk { voice.toggleTalk(); return }
+        // The tools belong to the running request; a gesture must not mix into it.
+        guard chat.conversation?.isWaiting != true else { return }
+        tools.beginTurn()
+        defer { tools.endTurn() }
+        let result: ToolOutcome
+        switch action {
+        case .playPause: result = await tools.togglePlayback()
+        case .next: result = tools.videoActive ? await tools.run("brave", input: ["islem": "sonraki_video"]) : await tools.run("muzik", input: ["islem": "sonraki"])
+        case .previous: result = tools.videoActive ? await tools.run("brave", input: ["islem": "bastan"]) : await tools.run("muzik", input: ["islem": "onceki"])
+        case .louder: result = await tools.run("ses_duzeyi", input: ["degisim": 6])
+        case .quieter: result = await tools.run("ses_duzeyi", input: ["degisim": -6])
+        case .silence, .talk, .nothing: return
+        }
+        voice.refreshStatus()
+        if result.isError { chat.append("BİLGİ", "AirDeck: " + result.text) }
     }
 
     @objc func toggleGuest() {
