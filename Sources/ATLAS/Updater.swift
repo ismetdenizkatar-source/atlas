@@ -7,6 +7,7 @@ final class Updater {
     var onInfo: ((String) -> Void)?
     private var timer: Timer?
     private var busy = false
+    private(set) var status = "bu oturumda henüz denetlenmedi"
 
     var currentBuild: String { Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "0" }
 
@@ -28,14 +29,17 @@ final class Updater {
         guard let (data, response) = try? await URLSession.shared.data(for: request),
               (response as? HTTPURLResponse)?.statusCode == 200,
               let release = UpdateCheck.parse(data) else {
+            status = "denetlenemedi"
             if userInitiated { onInfo?("Güncellemeleri şu an denetleyemedim. İnternet bağlantını kontrol edip biraz sonra tekrar dene.") }
             return
         }
         guard UpdateCheck.isNewer(release, than: currentBuild) else {
+            status = "güncel"
             if userInitiated { onInfo?("ATLAS güncel ✓") }
             return
         }
 
+        status = "yeni sürüm var: " + release.title
         NSApp.activate(ignoringOtherApps: true)
         let alert = NSAlert()
         alert.messageText = "Yeni ATLAS hazır"

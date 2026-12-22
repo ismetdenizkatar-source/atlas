@@ -12,6 +12,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private let tools = MacToolExecutor()
     private let updater = Updater()
     private var listeningItem: NSMenuItem?
+    private var guestItem: NSMenuItem?
+    private lazy var airDeck = AirDeckController(settings: settings)
+    private var airDeckItem: NSMenuItem?
+    private lazy var floating = FloatingOrb(source: chat.orb)
 
     private let conversationLog = ConversationLog(url: FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
         .appendingPathComponent("ATLAS/conversations.json"))
@@ -36,6 +40,31 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         settingsWindow.onConnected = { [weak self] in self?.openChat() }
         chat.onNeedSettings = { [weak self] in self?.openSettings() }
         chat.onTalk = { [weak self] in self?.voice.toggleTalk() }
+        floating.onClick = { [weak self] in self?.voice.toggleTalk() }
+        floating.onDoubleClick = { [weak self] in self?.openChat() }
+        floating.setVisible(settings.floatingOrb)
+        tools.knownArtists = { [weak self] in
+            self?.dictionary.entries.filter { $0.kind.map { $0.lowercased().hasPrefix("sanat") } ?? false }.map(\.meant) ?? []
+        }
+        tools.onRunning = { [weak self] in self?.chat.orb.update("İşlem yapıyorum…") }
+        airDeck.isSpeaking = { [weak self] in self?.voice.isSpeaking ?? false }
+        airDeck.silence = { [weak self] in self?.voice.silence() }
+        airDeck.perform = { [weak self] action in await self?.airDeckAction(action) }
+        airDeck.onStatus = { [weak self] text in self?.settingsWindow.showAirDeck(text) }
+        settingsWindow.preferences = tools.memory
+        settingsWindow.voice = voice
+        settingsWindow.onOpenMemory = { [weak self] in self?.openMemory() }
+        settingsWindow.onOpenDictionary = { [weak self] in self?.openDictionary() }
+        settingsWindow.onCheckUpdates = { [weak self] in self?.checkUpdates() }
+        settingsWindow.updateStatus = { [weak self] in self?.updater.status ?? "" }
+        settingsWindow.healthText = { [weak self] in self?.healthReport() ?? "" }
+        settingsWindow.onAppearanceChanged = { [weak self] in
+            guard let self else { return }
+            self.floating.setVisible(self.settings.floatingOrb)
+            self.guestItem?.state = self.settings.guestMode ? .on : .off
+            self.airDeckItem?.state = self.settings.airDeck ? .on : .off
+            self.airDeck.refresh()
+        }
         settingsWindow.onTestVoice = { [weak self] in self?.voice.testVoice() }
         settingsWindow.onVoiceInstalled = { [weak self] in
             self?.voice.speaker.shutdown()
@@ -70,6 +99,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         rebuildConversation()
         if settings.hasKey { openChat() } else { openSettings() }
         if settings.listenOnLaunch { voice.autoStart() }
+        airDeck.refresh()
         NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(didWake),
             name: NSWorkspace.didWakeNotification, object: nil)
         scheduleBriefingCheck(after: 8)
@@ -143,6 +173,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let listening = item("Dinleme Modu (\"Atlas\")", #selector(toggleListening), "")
         listeningItem = listening
         menu.addItem(listening)
+        let guest = item("Misafir Modu", #selector(toggleGuest), "")
+        guest.state = settings.guestMode ? .on : .off
+        guest.toolTip = "Açıkken ATLAS herkesin sesini dinler. Yalnızca ses profili kullanıyorsan fark eder."
+        guestItem = guest
+        menu.addItem(guest)
+        let deck = item("AirDeck (kamerayla el kontrolü)", #selector(toggleAirDeck), "")
+        deck.state = settings.airDeck ? .on : .off
+        airDeckItem = deck
+        menu.addItem(deck)
         menu.addItem(item("Sabah Özeti", #selector(morningBriefing), ""))
         menu.addItem(.separator())
         menu.addItem(item("Hafıza…", #selector(openMemory), ""))
@@ -222,20 +261,55 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationWillTerminate(_ notification: Notification) {
         voice.shutdown()
+        airDeck.stop()
         tools.mcp.stopAll()
     }
 
     @objc func openMemory() { tools.editMemory() }
     @objc func openHealth() {
+        openSettings()
+        settingsWindow.select(.performance)
+    }
+
+    @objc func toggleAirDeck() {
+        settings.airDeck.toggle()
+        airDeckItem?.state = settings.airDeck ? .on : .off
+        airDeck.refresh()
+        settingsWindow.refresh()
+    }
+
+    private func airDeckAction(_ action: AirDeckAction) async {
+        if action == .talk { voice.toggleTalk(); return }
+        // The tools belong to the running request; a gesture must not mix into it.
+        guard chat.conversation?.isWaiting != true else { return }
+        tools.beginTurn()
+        defer { tools.endTurn() }
+        let result: ToolOutcome
+        switch action {
+        case .playPause: result = await tools.togglePlayback()
+        case .next: result = tools.videoActive ? await tools.run("brave", input: ["islem": "sonraki_video"]) : await tools.run("muzik", input: ["islem": "sonraki"])
+        case .previous: result = tools.videoActive ? await tools.run("brave", input: ["islem": "bastan"]) : await tools.run("muzik", input: ["islem": "onceki"])
+        case .louder: result = await tools.run("ses_duzeyi", input: ["degisim": 6])
+        case .quieter: result = await tools.run("ses_duzeyi", input: ["degisim": -6])
+        case .silence, .talk, .nothing: return
+        }
+        voice.refreshStatus()
+        if result.isError { chat.append("BİLGİ", "AirDeck: " + result.text) }
+    }
+
+    @objc func toggleGuest() {
+        settings.guestMode.toggle()
+        guestItem?.state = settings.guestMode ? .on : .off
+        settingsWindow.refresh()
+        chat.append("BİLGİ", settings.guestMode ? "Misafir modu açık. Herkesin sesini dinliyorum." : "Misafir modu kapalı.")
+    }
+
+    private func healthReport() -> String {
         let info = voice.healthInfo
-        let alert = NSAlert()
-        alert.messageText = "Sağlık ve Performans"
-        alert.informativeText = Diagnostics.report(version: AtlasInfo.version, voiceMode: settings.voiceMode,
-                                                   memoryCount: memoryStore.records.count, dictionaryCount: dictionary.entries.count,
-                                                   listening: info.listening, latency: info.latency)
-        alert.addButton(withTitle: "Tamam")
-        NSApp.activate(ignoringOtherApps: true)
-        alert.runModal()
+        return HealthReport.text(settings: settings, voice: voice, conversation: chat.conversation, tools: tools, updateStatus: updater.status)
+            + "\n\n" + Diagnostics.report(version: AtlasInfo.version + " (" + updater.currentBuild + ")", voiceMode: settings.voiceMode,
+                                          memoryCount: memoryStore.records.count, dictionaryCount: dictionary.entries.count,
+                                          listening: info.listening, latency: info.latency)
     }
     @objc func openDictionary() { DictionaryCenter(dictionary: dictionary).run() }
 

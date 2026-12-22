@@ -5,7 +5,7 @@ import Foundation
 /// reading a page or touching tabs still asks, because those can be triggered by text found on a web page.
 public enum BrowserPolicy {
     public static func needsApproval(action: String) -> Bool {
-        !["ara", "youtube", "oynat", "devam", "duraklat"].contains(action)
+        !(["ara", "youtube", "oynat", "devam", "duraklat"] + VideoAction.toolNames).contains(action)
     }
 }
 

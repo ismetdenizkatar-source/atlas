@@ -54,7 +54,7 @@ public final class VoiceLoop {
     public var conversationTimeout: TimeInterval = VoiceLoop.followUpTimeout
     /// Used for measuring and for duplicate detection; kept apart from `now`, which drives deadlines.
     public var clock: () -> Date = Date.init
-    public private(set) var latency = LatencyStats()
+    public var latency = LatencyStats()
     public var pendingSpeechCount: Int { queue.count + (queueTask == nil ? 0 : 1) }
     private var turnStarted: Date?
     private var lastUtterance: (key: String, at: Date)?

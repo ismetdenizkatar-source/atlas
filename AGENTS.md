@@ -25,11 +25,12 @@ Dosya ya da alan üzerinde çalışmaya başlayınca buraya bir satır ekle, bit
 - API anahtarı yalnızca Anahtar Zinciri'nde durur; koda, dosyaya, loga, hafızaya yazılmaz.
 - Whisper (`127.0.0.1:5592`) ve Piper (`127.0.0.1:5591`) yalnızca yerel adrese bağlanır; ses Mac'ten çıkmaz.
 - Kullanıcıya görünen tüm metinler Türkçedir; hata mesajları ne yapılacağını söyler.
+- AirDeck: kamera yalnızca kullanıcı açınca çalışır, görüntü kaydedilmez ve gönderilmez; el hareketi hiçbir onay penceresini onaylayamaz. Ses profili de tek başına hiçbir şeyi onaylamaz.
 - Yeni ağ adresi, yeni Mac izni ya da yeni bağımlılık eklemeden önce PR'da gerekçesini yaz.
 
 ## Komutlar ve yapı
 - Test: `swift test` (çekirdek mantık Linux'ta da çalışır). Uygulama: `scripts/build-app.sh` (macOS).
 - `Sources/AtlasCore`: test edilen saf mantık (Claude istemcisi, araç döngüsü, kişilik, Whisper/Piper yardımcıları, müzik kataloğu).
 - `Sources/ATLAS`: AppKit uygulaması ve Mac yan etkileri (mikrofon, ses, AppleScript, Erişilebilirlik, Brave).
-- `Resources`: `Info.plist`, `atlas_whisper.py` (Whisper + isteğe bağlı `/wake`), `setup-voice.sh`, `setup-listen.sh`, `setup-wake.sh`.
+- `Resources`: `Info.plist`, `atlas_whisper.py` (Whisper + isteğe bağlı `/wake` ve `/speaker`), `setup-voice.sh`, `setup-listen.sh`, `setup-wake.sh`, `setup-speaker.sh`.
 - Tasarım ve planlar: `docs/superpowers/`; Mac'te elle test adımları: `M6.md`.

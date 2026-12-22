@@ -11,6 +11,7 @@ final class WhisperServer {
     private var process: Process?
     private var runningModel: WhisperModel?
     private var runningWake = false
+    private var runningSpeaker = false
 
     init(paths: PiperPaths, settings: Settings) {
         self.paths = paths
@@ -21,14 +22,18 @@ final class WhisperServer {
     /// The "Hey Atlas" model is installed and switched on in Ayarlar.
     var wakeModelEnabled: Bool { settings.heyAtlasModel && paths.isWakeModelInstalled(fileExists: FileManager.default.fileExists(atPath:)) }
 
+    var speakerModelInstalled: Bool { paths.isSpeakerModelInstalled(fileExists: FileManager.default.fileExists(atPath:)) }
+    var processID: Int32? { process.flatMap { $0.isRunning ? $0.processIdentifier : nil } }
+
     func ensureRunning() async -> Bool {
         guard isInstalled else { return false }
         let wake = paths.isWakeModelInstalled(fileExists: FileManager.default.fileExists(atPath:))
-        if let process, process.isRunning, runningModel == settings.whisperModel, runningWake == wake { return true }
+        let speaker = speakerModelInstalled
+        if let process, process.isRunning, runningModel == settings.whisperModel, runningWake == wake, runningSpeaker == speaker { return true }
         shutdown()
         if let health = await healthData() {
             // Something already answers on the port, often a server left over from an earlier ATLAS.
-            if WhisperRequest.healthMatches(health, model: settings.whisperModel.repo, wake: wake) { return true }
+            if WhisperRequest.healthMatches(health, model: settings.whisperModel.repo, wake: wake, speaker: speaker) { return true }
             Self.stopStaleServers()
             for _ in 0..<20 where await healthData() != nil { try? await Task.sleep(nanoseconds: 200_000_000) }
         }
@@ -37,7 +42,7 @@ final class WhisperServer {
         let model = settings.whisperModel
         let server = Process()
         server.executableURL = paths.python
-        server.arguments = [script.path, model.repo, "\(WhisperRequest.port)"] + (wake ? [paths.wakeModel.path] : [])
+        server.arguments = [script.path, model.repo, "\(WhisperRequest.port)"] + [wake ? paths.wakeModel.path : "", speaker ? paths.speakerModel.path : ""]
         var environment = ProcessInfo.processInfo.environment
         environment["HF_HOME"] = paths.hfHome.path
         environment["HF_HUB_OFFLINE"] = "1"
@@ -48,6 +53,7 @@ final class WhisperServer {
         process = server
         runningModel = model
         runningWake = wake
+        runningSpeaker = speaker
 
         for _ in 0..<180 { // the model takes a few seconds to load
             if await healthy() { return true }
@@ -88,6 +94,13 @@ final class WhisperServer {
         guard let result = try? await session.data(for: WhisperRequest.wake(wav: wav, port: WhisperRequest.port)),
               (result.1 as? HTTPURLResponse)?.statusCode == 200 else { return nil }
         return WhisperRequest.parseScore(result.0)
+    }
+
+    /// A voice fingerprint of the clip; nil when the model is missing or cannot answer (ATLAS then listens as usual).
+    func embedding(_ wav: Data) async -> [Double]? {
+        guard runningSpeaker, let result = try? await session.data(for: WhisperRequest.speaker(wav: wav, port: WhisperRequest.port)),
+              (result.1 as? HTTPURLResponse)?.statusCode == 200 else { return nil }
+        return WhisperRequest.parseEmbedding(result.0)
     }
 
     private func healthData() async -> Data? {
@@ -193,6 +206,13 @@ final class WhisperListener: Listener {
     private var decodeStart: TimeInterval = 0
     private var failures = 0
     private(set) var wakeTiming: WakeTiming?
+    /// The user's voice profile while "yalnızca benim sesim" is on; nil means everybody is heard.
+    var voiceProfile: (() -> VoiceProfileStore?)?
+    var onOtherSpeaker: (() -> Void)?
+    var onDecoded: ((Double) -> Void)?
+    /// From "the call is complete" to "ATLAS is silent", in milliseconds.
+    var onInterruptConfirmed: ((Double) -> Void)?
+    private(set) var level: Double = 0
 
     private func cancelPreview() {
         probeID &+= 1
@@ -252,6 +272,19 @@ final class WhisperListener: Listener {
                 if verdict == .reject { onRejected?(); onWakeScore?(score); continue }
                 onWakeScore?(score)
             }
+            // Not while ATLAS itself is talking: its own voice in the clip would hide the user's.
+            if !interrupted, let profile = voiceProfile?() {
+                let seconds = Double(audio.count) / Self.sampleRate
+                let clip = WAVEncoder.pcm16(samples: audio, sampleRate: Int(Self.sampleRate))
+                if seconds >= VoiceProfileStore.minimumSeconds, let voice = await server.embedding(clip),
+                   profile.verdict(voice, clipSeconds: seconds).decision == .other {
+                    guard current == generation, !Task.isCancelled else { return nil }
+                    cancelPreview()
+                    onOtherSpeaker?()
+                    continue
+                }
+                guard current == generation, !Task.isCancelled else { return nil }
+            }
             onTranscribing?()
             let decoded: String?
             // An unchanged preview can finish during or after capture.
@@ -267,6 +300,7 @@ final class WhisperListener: Listener {
                 let wav = WAVEncoder.pcm16(samples: audio, sampleRate: Int(Self.sampleRate))
                 do {
                     decoded = try await server.transcribe(wav)
+                    onDecoded?((ProcessInfo.processInfo.systemUptime - decodeStart) * 1000)
                 } catch {
                     guard current == generation, !Task.isCancelled else { return nil }
                     failures += 1
@@ -299,6 +333,12 @@ final class WhisperListener: Listener {
             onRejected?()
         }
         return nil
+    }
+
+    /// One spoken sentence for the voice profile. The samples stay in memory and are dropped after the fingerprint is made.
+    func sample(timeout: TimeInterval) async -> [Double]? {
+        guard continuation == nil, let audio = await capture(timeout: timeout), !audio.isEmpty else { return nil }
+        return await server.embedding(WAVEncoder.pcm16(samples: audio, sampleRate: Int(Self.sampleRate)))
     }
 
     /// ⌥Space while waiting for "Atlas": behave exactly as if the wake word had been heard.
@@ -500,6 +540,7 @@ final class WhisperListener: Listener {
     private func verifyInterrupt(_ clip: [Float]) {
         let epoch = speechEpoch
         let answer = playback
+        let began = ProcessInfo.processInfo.systemUptime
         verification = Task { [weak self, server] in
             let wav = WAVEncoder.pcm16(samples: clip, sampleRate: 16_000)
             let heard = try? await server.transcribe(wav, checkingWake: true)
@@ -512,11 +553,13 @@ final class WhisperListener: Listener {
             self.confirmedHandoff = true
             self.interrupt = nil
             stop()
+            self.onInterruptConfirmed?((ProcessInfo.processInfo.systemUptime - began) * 1000)
         }
     }
 
     private func process(_ samples: [Float], level: Float) {
         if lastState != .receiving { reportState() }
+        self.level = min(1, Double(level) * 45)
         onLevel?(min(1, Double(level) * 45))
         if interrupt != nil || confirmedHandoff {
             let (reference, position) = playbackSnapshot?() ?? (nil, 0)

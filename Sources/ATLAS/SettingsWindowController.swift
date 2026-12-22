@@ -3,13 +3,41 @@ import AtlasCore
 
 /// Name + Claude key, with a live connection check.
 @MainActor
-final class SettingsWindowController: NSWindowController {
+final class SettingsWindowController: NSWindowController, NSTableViewDataSource, NSTableViewDelegate {
     var onChange: (() -> Void)?
     var onConnected: (() -> Void)?
     var onTestVoice: (() -> Void)?
     var onVoiceInstalled: (() -> Void)?
     var onListenChanged: (() -> Void)?
 
+    var onOpenMemory: (() -> Void)?
+    var onOpenDictionary: (() -> Void)?
+    var onCheckUpdates: (() -> Void)?
+    var onAppearanceChanged: (() -> Void)?
+    var healthText: (() -> String)?
+    var updateStatus: (() -> String)?
+    var preferences: Preferences?
+    weak var voice: VoiceController?
+
+    private let sidebar = NSTableView()
+    private var pages: [SettingsCategory: NSView] = [:]
+    private let secondsPopup = NSPopUpButton()
+    private static let secondChoices = [4, 8, 15, 30, 60]
+    private let orbCheckbox = NSButton(checkboxWithTitle: "Yüzen ATLAS küresini göster", target: nil, action: nil)
+    private let onlyMeCheckbox = NSButton(checkboxWithTitle: "Yalnızca benim sesime yanıt ver", target: nil, action: nil)
+    private let guestCheckbox = NSButton(checkboxWithTitle: "Misafir modu (herkesi dinle)", target: nil, action: nil)
+    private let speakerInstallButton = NSButton(title: "Ses Profilini Kur (29 MB)", target: nil, action: nil)
+    private let enrollButton = NSButton(title: "Sesimi Tanıt", target: nil, action: nil)
+    private let deleteVoiceButton = NSButton(title: "Profili Sil", target: nil, action: nil)
+    private let speakerLabel = NSTextField(wrappingLabelWithString: "")
+    private let speakerRunner = ScriptRunner()
+    private let musicCheckbox = NSButton(checkboxWithTitle: "Son 16 parçayı öneriler ve sanatçı seçimi için hatırla", target: nil, action: nil)
+    private let airDeckCheckbox = NSButton(checkboxWithTitle: "AirDeck'i aç (kamerayı kullanır)", target: nil, action: nil)
+    private let airDeckLabel = NSTextField(wrappingLabelWithString: "Durum: kapalı")
+    private var slotPopups: [AirDeckSlot: NSPopUpButton] = [:]
+    private let permissionLabel = NSTextField(wrappingLabelWithString: "")
+    private let healthLabel = NSTextField(wrappingLabelWithString: "")
+    private let updateLabel = NSTextField(wrappingLabelWithString: "")
     private let settings: Settings
     private let nameField = NSTextField()
     private let keyField = NSSecureTextField()
@@ -19,6 +47,7 @@ final class SettingsWindowController: NSWindowController {
     private let voicePopup = NSPopUpButton()
     private let speedPopup = NSPopUpButton()
     private let modePopup = NSPopUpButton()
+    private let tonePopup = NSPopUpButton()
     private let volumeSlider = NSSlider(value: 1, minValue: 0.2, maxValue: 1, target: nil, action: nil)
     private let installButton = NSButton(title: "Sesi Kur", target: nil, action: nil)
     private let installLabel = NSTextField(wrappingLabelWithString: "")
@@ -46,7 +75,7 @@ final class SettingsWindowController: NSWindowController {
     init(settings: Settings) {
         self.settings = settings
         let window = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 460, height: 760),
+            contentRect: NSRect(x: 0, y: 0, width: 660, height: 540),
             styleMask: [.titled, .closable],
             backing: .buffered, defer: false)
         window.title = "ATLAS Ayarları"
@@ -94,6 +123,9 @@ final class SettingsWindowController: NSWindowController {
         speedPopup.addItems(withTitles: VoiceSpeed.allCases.map(\.displayName))
         speedPopup.target = self
         speedPopup.action = #selector(voiceChanged)
+        tonePopup.addItems(withTitles: VoiceTone.allCases.map(\.displayName))
+        tonePopup.target = self
+        tonePopup.action = #selector(voiceChanged)
         modePopup.addItems(withTitles: VoiceMode.allCases.map(\.displayName))
         modePopup.target = self
         modePopup.action = #selector(voiceChanged)
@@ -105,9 +137,9 @@ final class SettingsWindowController: NSWindowController {
         installLabel.font = .systemFont(ofSize: 11)
         installLabel.textColor = .secondaryLabelColor
 
-        let voiceRow = NSStackView(views: [NSTextField(labelWithString: "Ses:"), voicePopup, NSTextField(labelWithString: "Hız:"), speedPopup])
+        let voiceRow = NSStackView(views: [NSTextField(labelWithString: "Ses:"), voicePopup, NSTextField(labelWithString: "Hız:"), speedPopup, NSTextField(labelWithString: "Tonlama:"), tonePopup])
         voiceRow.spacing = 8
-        let modeRow = NSStackView(views: [NSTextField(labelWithString: "Konuşma:"), modePopup, NSTextField(labelWithString: "Ses düzeyi:"), volumeSlider])
+        let modeRow = NSStackView(views: [NSTextField(labelWithString: "Konuşma modu:"), modePopup])
         modeRow.spacing = 8
         let voiceButtons = NSStackView(views: [installButton, button("Sesi Dene", #selector(testVoice))])
         voiceButtons.spacing = 8
@@ -149,21 +181,146 @@ final class SettingsWindowController: NSWindowController {
         let listenRow = NSStackView(views: [NSTextField(labelWithString: "Model:"), listenModelPopup])
         listenRow.spacing = 8
 
-        let stack = NSStackView(views: [label("Adın"), nameField, label("Claude anahtarı"), keyField, keyState, actions, links, result,
-                                        label("Ses"), voiceRow, modeRow, voiceButtons, installLabel,
-                                        label("Dinleme (Whisper)"), listenRow, launchCheckbox, briefingCheckbox, noiseCheckbox, listenInstallButton, listenLabel,
-                                        wakeCheckbox, wakeInstallButton, wakeLabel,
-                                        label("Uygulama bağlantıları (MCP, deneysel)"), mcpButtons, mcpLabel])
+        secondsPopup.addItems(withTitles: Self.secondChoices.map { "\($0) saniye" })
+        for control in [secondsPopup, onlyMeCheckbox, guestCheckbox, orbCheckbox, musicCheckbox, airDeckCheckbox] as [NSControl] {
+            control.target = self
+            control.action = #selector(extrasChanged)
+        }
+        speakerInstallButton.target = self
+        speakerInstallButton.action = #selector(installSpeaker)
+        enrollButton.target = self
+        enrollButton.action = #selector(enroll)
+        deleteVoiceButton.target = self
+        deleteVoiceButton.action = #selector(deleteVoice)
+        for b in [speakerInstallButton, enrollButton, deleteVoiceButton] { b.bezelStyle = .rounded }
+        speakerRunner.onLine = { [weak self] line in self?.speakerLabel.stringValue = line }
+        speakerRunner.onFinish = { [weak self] ok, last in
+            guard let self else { return }
+            self.speakerInstallButton.isEnabled = true
+            self.refreshSpeaker()
+            if ok { self.onListenChanged?() } else { self.speakerLabel.stringValue = "Kurulum tamamlanamadı. Son mesaj: \(last)" }
+        }
+        for small in [airDeckLabel, speakerLabel, permissionLabel, updateLabel] {
+            small.font = .systemFont(ofSize: 12)
+            small.textColor = .secondaryLabelColor
+        }
+        healthLabel.font = .systemFont(ofSize: 12)
+        healthLabel.isSelectable = true
+
+        let secondsRow = row([NSTextField(labelWithString: "Cevaptan sonra dinlemeye devam:"), secondsPopup])
+        let speakerButtons = row([speakerInstallButton, enrollButton, deleteVoiceButton])
+        let permissionButtons = HealthReport.permissions().map { item in
+            let b = button(item.name + " ayarını aç", #selector(openPermission(_:)))
+            b.identifier = NSUserInterfaceItemIdentifier(item.pane)
+            return b
+        }
+
+        let slotRows: [NSView] = AirDeckSlot.allCases.map { slot in
+            let popup = NSPopUpButton()
+            popup.addItems(withTitles: AirDeckAction.allCases.map(\.title))
+            popup.target = self
+            popup.action = #selector(extrasChanged)
+            slotPopups[slot] = popup
+            let name = NSTextField(labelWithString: slot.title + ":")
+            name.widthAnchor.constraint(equalToConstant: 60).isActive = true
+            return row([name, popup])
+        }
+
+        let content2: [SettingsCategory: [NSView]] = [
+            .general: [label("Adın"), nameField, label("Claude anahtarı"), keyField, keyState, actions, links, result,
+                       label("Görünüm ve açılış"), orbCheckbox, note("Küreye bir kez tıklayınca konuşma başlar, çift tıklayınca sohbet açılır. Sürükleyerek taşıyabilirsin; tam ekran uygulamalarda görünmez."),
+                       launchCheckbox, briefingCheckbox],
+            .voice: [label("Ses"), voiceRow, voiceButtons, installLabel, label("Ses düzeyi"), volumeSlider],
+            .listening: [label("Dinleme (Whisper)"), listenRow, listenInstallButton, listenLabel, noiseCheckbox, secondsRow,
+                         label("Uyandırma"), wakeCheckbox, wakeInstallButton, wakeLabel,
+                         label("Ses profili (isteğe bağlı)"), onlyMeCheckbox, guestCheckbox, speakerButtons, speakerLabel],
+            .personality: [label("Konuşma biçimi"), modeRow,
+                           note("Minimal: yalnızca sonuç. Dengeli: kısa ve doğal. Ayrıntılı: gerekçeli. Sessiz: yalnızca yazı. Gece: kısa ve alçak sesle. Uzun cevabın tamamı her zaman ekrandadır; kalanını duymak için “devamını oku” de.")],
+            .memory: [label("Hafıza"), button("Hafıza Merkezini Aç…", #selector(openMemoryCenter)),
+                      note("Kayıtları görür, düzenler, siler; hafızayı kapatabilir ya da gizli konuşma başlatabilirsin.")],
+            .learning: [label("Sözlük ve öğrenme"), button("Sözlüğü Aç…", #selector(openDictionaryCenter)),
+                        note("Bir düzeltme iki kez görülmeden kural olmaz. Yanlış öğrenilen satırı silmen yeterli.")],
+            .media: [label("Müzik"), musicCheckbox,
+                     note("Aynı adlı şarkıyı birkaç kişi söylüyorsa ATLAS önce dinlediğin sanatçılara, sözlüğündeki sanatçılara ve Müzik kütüphanene bakar; emin olamazsa sorar."),
+                     label("Video"), note("Açık YouTube videosunda: “30 saniye ileri sar”, “hızı 1.5 yap”, “sesi kapat”, “sonraki videoya geç”, “videoyu baştan başlat”."),
+                     label("AirDeck: el hareketleri"), airDeckCheckbox, airDeckLabel,
+                     note("Açık avucunu kameraya bir saniyeye yakın sabit tut: dairesel panel açılır. Elini bir yöne götür ve yumruk yap: o yöndeki işlem çalışır. Seste yumruğu tutarsan devam eder. ATLAS konuşurken açık avuç onu susturur. Görüntü Mac'ten çıkmaz ve kaydedilmez. Kamera yalnızca bu kutu işaretliyken açıktır.")] + slotRows,
+            .privacy: [label("Mac'inden ne çıkar?"),
+                       note("Ses kaydın çıkmaz: tanıma ve konuşma bu Mac'te yapılır. Yazıya dönen isteğin ve ilgili hafıza kayıtları cevap için Claude'a gider. Şarkı adı Apple kataloğunda aranır. Ekran görüntüsü yalnızca onaylarsan gönderilir."),
+                       label("Ses profili"), note("Yalnızca bu Mac'te sayısal bir parmak izi olarak durur, kayıt saklanmaz. Hiçbir işlemi tek başına onaylamaz."),
+                       label("Teşhis"), note("Sağlık bilgisi konuşma metni içermez.")],
+            .permissions: [label("macOS izinleri"), permissionLabel] + permissionButtons,
+            .performance: [label("Sağlık ve performans"), button("Yenile", #selector(refreshHealth)), healthLabel],
+            .updates: [label("Güncellemeler"), updateLabel, button("Şimdi Denetle", #selector(checkUpdates))],
+            .developer: [label("Uygulama bağlantıları (MCP, deneysel)"), mcpButtons, mcpLabel,
+                         label("Teşhis"), button("Sağlık Raporunu Kopyala", #selector(copyHealth))],
+        ]
+
+        let column = NSTableColumn(identifier: NSUserInterfaceItemIdentifier("category"))
+        column.width = 140
+        sidebar.addTableColumn(column)
+        sidebar.headerView = nil
+        sidebar.style = .sourceList
+        sidebar.rowHeight = 28
+        sidebar.dataSource = self
+        sidebar.delegate = self
+        sidebar.allowsEmptySelection = false
+        let list = NSScrollView()
+        list.documentView = sidebar
+        list.drawsBackground = false
+        list.translatesAutoresizingMaskIntoConstraints = false
+        content.addSubview(list)
+        NSLayoutConstraint.activate([
+            list.topAnchor.constraint(equalTo: content.topAnchor),
+            list.bottomAnchor.constraint(equalTo: content.bottomAnchor),
+            list.leadingAnchor.constraint(equalTo: content.leadingAnchor),
+            list.widthAnchor.constraint(equalToConstant: 160),
+        ])
+        for category in SettingsCategory.allCases {
+            let page = makePage(content2[category] ?? [])
+            page.isHidden = true
+            content.addSubview(page)
+            NSLayoutConstraint.activate([
+                page.topAnchor.constraint(equalTo: content.topAnchor),
+                page.bottomAnchor.constraint(equalTo: content.bottomAnchor),
+                page.leadingAnchor.constraint(equalTo: list.trailingAnchor),
+                page.trailingAnchor.constraint(equalTo: content.trailingAnchor),
+            ])
+            pages[category] = page
+        }
+        sidebar.reloadData()
+        select(.general)
+    }
+
+    private func row(_ views: [NSView]) -> NSStackView {
+        let stack = NSStackView(views: views)
+        stack.spacing = 8
+        return stack
+    }
+
+    private func note(_ text: String) -> NSTextField {
+        let field = NSTextField(wrappingLabelWithString: text)
+        field.font = .systemFont(ofSize: 11)
+        field.textColor = .secondaryLabelColor
+        return field
+    }
+
+    /// One scrolling page. Text fields take the full width; a bold title starts a new group.
+    private func makePage(_ views: [NSView]) -> NSScrollView {
+        let stack = NSStackView(views: views)
         stack.orientation = .vertical
         stack.alignment = .leading
-        stack.spacing = 6
-        stack.setCustomSpacing(14, after: nameField)
-        stack.setCustomSpacing(14, after: keyState)
-        stack.setCustomSpacing(18, after: result)
-        stack.setCustomSpacing(18, after: installLabel)
-        stack.setCustomSpacing(18, after: wakeLabel)
+        stack.spacing = 8
         stack.translatesAutoresizingMaskIntoConstraints = false
-        // The settings grew taller than a 13" screen: they scroll.
+        for (i, view) in views.enumerated() {
+            guard let field = view as? NSTextField else {
+                if view === volumeSlider { view.widthAnchor.constraint(equalToConstant: 220).isActive = true }
+                continue
+            }
+            let title = field.font == .boldSystemFont(ofSize: 12)
+            if title, i > 0 { stack.setCustomSpacing(20, after: views[i - 1]) }
+            if !title { field.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true }
+        }
         let scroll = NSScrollView()
         scroll.hasVerticalScroller = true
         scroll.drawsBackground = false
@@ -172,23 +329,130 @@ final class SettingsWindowController: NSWindowController {
         document.translatesAutoresizingMaskIntoConstraints = false
         scroll.documentView = document
         document.addSubview(stack)
-        content.addSubview(scroll)
-
-        for field in [nameField, keyField, result, installLabel, listenLabel, wakeLabel, mcpLabel] {
-            field.translatesAutoresizingMaskIntoConstraints = false
-            field.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
-        }
         NSLayoutConstraint.activate([
-            scroll.topAnchor.constraint(equalTo: content.topAnchor),
-            scroll.bottomAnchor.constraint(equalTo: content.bottomAnchor),
-            scroll.leadingAnchor.constraint(equalTo: content.leadingAnchor),
-            scroll.trailingAnchor.constraint(equalTo: content.trailingAnchor),
+            document.topAnchor.constraint(equalTo: scroll.contentView.topAnchor),
+            document.leadingAnchor.constraint(equalTo: scroll.contentView.leadingAnchor),
             document.widthAnchor.constraint(equalTo: scroll.contentView.widthAnchor),
-            stack.topAnchor.constraint(equalTo: document.topAnchor, constant: 16),
-            stack.leadingAnchor.constraint(equalTo: document.leadingAnchor, constant: 16),
-            stack.trailingAnchor.constraint(equalTo: document.trailingAnchor, constant: -16),
-            stack.bottomAnchor.constraint(equalTo: document.bottomAnchor, constant: -16),
+            stack.topAnchor.constraint(equalTo: document.topAnchor, constant: 20),
+            stack.leadingAnchor.constraint(equalTo: document.leadingAnchor, constant: 20),
+            stack.trailingAnchor.constraint(equalTo: document.trailingAnchor, constant: -20),
+            stack.bottomAnchor.constraint(equalTo: document.bottomAnchor, constant: -20),
         ])
+        return scroll
+    }
+
+    func numberOfRows(in tableView: NSTableView) -> Int { SettingsCategory.allCases.count }
+
+    func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
+        let cell = NSTableCellView()
+        let text = NSTextField(labelWithString: SettingsCategory.allCases[row].title)
+        text.translatesAutoresizingMaskIntoConstraints = false
+        cell.addSubview(text)
+        cell.textField = text
+        NSLayoutConstraint.activate([
+            text.centerYAnchor.constraint(equalTo: cell.centerYAnchor),
+            text.leadingAnchor.constraint(equalTo: cell.leadingAnchor, constant: 6),
+        ])
+        return cell
+    }
+
+    func tableViewSelectionDidChange(_ notification: Notification) {
+        guard SettingsCategory.allCases.indices.contains(sidebar.selectedRow) else { return }
+        let chosen = SettingsCategory.allCases[sidebar.selectedRow]
+        for (category, page) in pages { page.isHidden = category != chosen }
+        if chosen == .performance { refreshHealth() }
+        if chosen == .permissions { refreshPermissions() }
+    }
+
+    func select(_ category: SettingsCategory) {
+        sidebar.selectRowIndexes(IndexSet(integer: category.rawValue), byExtendingSelection: false)
+        tableViewSelectionDidChange(Notification(name: NSTableView.selectionDidChangeNotification))
+    }
+
+    private func refreshPermissions() {
+        permissionLabel.stringValue = HealthReport.permissions().map { $0.name + ": " + $0.state }.joined(separator: "\n")
+    }
+
+    @objc private func refreshHealth() { healthLabel.stringValue = healthText?() ?? "" }
+
+    @objc private func copyHealth() {
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(healthText?() ?? "", forType: .string)
+    }
+
+    @objc private func openPermission(_ sender: NSButton) {
+        guard let pane = sender.identifier?.rawValue,
+              let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?" + pane) else { return }
+        NSWorkspace.shared.open(url)
+    }
+
+    @objc private func openMemoryCenter() { onOpenMemory?() }
+    @objc private func openDictionaryCenter() { onOpenDictionary?() }
+
+    @objc private func checkUpdates() { onCheckUpdates?() }
+
+    @objc private func extrasChanged(_ sender: NSControl) {
+        if sender === onlyMeCheckbox, onlyMeCheckbox.state == .on, voice?.voiceProfile.exists != true {
+            onlyMeCheckbox.state = .off
+            speakerLabel.stringValue = "Önce sesini tanıtman gerekiyor."
+            return
+        }
+        settings.floatingOrb = orbCheckbox.state == .on
+        settings.onlyMyVoice = onlyMeCheckbox.state == .on
+        settings.guestMode = guestCheckbox.state == .on
+        preferences?.learnMusic = musicCheckbox.state == .on
+        settings.airDeck = airDeckCheckbox.state == .on
+        for (slot, popup) in slotPopups { settings.setAirDeckAction(AirDeckAction.allCases[max(0, popup.indexOfSelectedItem)], for: slot) }
+        onAppearanceChanged?()
+        if sender === secondsPopup {
+            settings.conversationSeconds = Self.secondChoices[max(0, secondsPopup.indexOfSelectedItem)]
+            onListenChanged?()
+        }
+    }
+
+    func showAirDeck(_ status: String) { airDeckLabel.stringValue = "Durum: " + status }
+
+    private func refreshSpeaker() {
+        guard !speakerRunner.isRunning else { return }
+        let installed = PiperPaths(base: VoiceController.piperBase).isSpeakerModelInstalled(fileExists: FileManager.default.fileExists(atPath:))
+        let exists = voice?.voiceProfile.exists ?? false
+        speakerInstallButton.isHidden = installed
+        enrollButton.isHidden = !installed
+        enrollButton.title = exists ? "Sesimi Yeniden Tanıt" : "Sesimi Tanıt"
+        deleteVoiceButton.isHidden = !exists
+        speakerLabel.stringValue = !installed
+            ? "Televizyondaki ya da başka birinin sesini senden ayırmaya yardım eder. Küçük bir model (29 MB) iner, her şey bu Mac'te kalır. Zorunlu değildir."
+            : (exists ? "Ses profilin var ✓ Emin olamadığında ATLAS seni dinlemeye devam eder. Bu bir kilit değildir, onay gereken işlemler yine onay ister."
+                      : "Model kurulu. “Sesimi Tanıt” ile altı kısa cümle söyle; kayıtlar saklanmaz.")
+    }
+
+    @objc private func installSpeaker() {
+        guard let script = Bundle.main.url(forResource: "setup-speaker", withExtension: "sh"),
+              speakerRunner.run(script: script, arguments: [VoiceController.piperBase.path]) else {
+            speakerLabel.stringValue = "Kurulum başlatılamadı."
+            return
+        }
+        speakerInstallButton.isEnabled = false
+        speakerLabel.stringValue = "Kurulum başladı…"
+    }
+
+    @objc private func enroll() {
+        guard let voice else { return }
+        enrollButton.isEnabled = false
+        Task { @MainActor in
+            let message = await voice.enroll { [weak self] text in self?.speakerLabel.stringValue = text }
+            self.enrollButton.isEnabled = true
+            self.refreshSpeaker()
+            self.speakerLabel.stringValue = message
+        }
+    }
+
+    @objc private func deleteVoice() {
+        voice?.voiceProfile.delete()
+        settings.onlyMyVoice = false
+        onlyMeCheckbox.state = .off
+        refreshSpeaker()
+        speakerLabel.stringValue = "Ses profilin silindi."
     }
 
     func refresh() {
@@ -198,6 +462,7 @@ final class SettingsWindowController: NSWindowController {
         result.stringValue = ""
         voicePopup.selectItem(at: VoiceChoice.allCases.firstIndex(of: settings.voice) ?? 0)
         speedPopup.selectItem(at: VoiceSpeed.allCases.firstIndex(of: settings.speed) ?? 1)
+        tonePopup.selectItem(at: VoiceTone.allCases.firstIndex(of: settings.tone) ?? 0)
         modePopup.selectItem(at: VoiceMode.allCases.firstIndex(of: settings.voiceMode) ?? 0)
         volumeSlider.doubleValue = settings.speechVolume
         listenModelPopup.selectItem(at: WhisperModel.allCases.firstIndex(of: settings.whisperModel) ?? 0)
@@ -205,6 +470,17 @@ final class SettingsWindowController: NSWindowController {
         noiseCheckbox.state = settings.noiseReduction ? .on : .off
         briefingCheckbox.state = settings.morningBriefing ? .on : .off
         wakeCheckbox.state = settings.heyAtlasModel ? .on : .off
+        orbCheckbox.state = settings.floatingOrb ? .on : .off
+        airDeckCheckbox.state = settings.airDeck ? .on : .off
+        for (slot, popup) in slotPopups { popup.selectItem(at: AirDeckAction.allCases.firstIndex(of: settings.airDeckAction(slot)) ?? 0) }
+        onlyMeCheckbox.state = settings.onlyMyVoice ? .on : .off
+        guestCheckbox.state = settings.guestMode ? .on : .off
+        musicCheckbox.state = preferences?.learnMusic == true ? .on : .off
+        let seconds = settings.conversationSeconds
+        secondsPopup.selectItem(at: Self.secondChoices.indices.min { abs(Self.secondChoices[$0] - seconds) < abs(Self.secondChoices[$1] - seconds) } ?? 1)
+        updateLabel.stringValue = "Kurulu sürüm: \(AtlasInfo.version). Durum: \(updateStatus?() ?? ""). ATLAS açılışta ve altı saatte bir kendisi denetler."
+        if voice?.enrolling != true { refreshSpeaker() }
+        refreshPermissions()
         refreshListenStatus()
         if installer == nil {
             let installed = PiperPaths(base: VoiceController.piperBase).isInstalled(fileExists: FileManager.default.fileExists(atPath:))
@@ -362,6 +638,7 @@ final class SettingsWindowController: NSWindowController {
     @objc private func voiceChanged() {
         settings.voice = VoiceChoice.allCases[max(0, voicePopup.indexOfSelectedItem)]
         settings.speed = VoiceSpeed.allCases[max(0, speedPopup.indexOfSelectedItem)]
+        settings.tone = VoiceTone.allCases[max(0, tonePopup.indexOfSelectedItem)]
         settings.voiceMode = VoiceMode.allCases[max(0, modePopup.indexOfSelectedItem)]
         settings.speechVolume = volumeSlider.doubleValue
     }

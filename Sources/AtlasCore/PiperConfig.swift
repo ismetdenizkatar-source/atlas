@@ -36,6 +36,34 @@ public enum VoiceSpeed: String, CaseIterable {
 }
 
 /// Where Piper lives on the Mac and how its local server is started.
+/// How much the voice varies in melody and rhythm. "Doğal" keeps the voice's own settings.
+public enum VoiceTone: String, CaseIterable {
+    case natural, calm, lively
+
+    public var displayName: String {
+        switch self {
+        case .natural: return "Doğal"
+        case .calm: return "Sakin"
+        case .lively: return "Canlı"
+        }
+    }
+
+    var variation: (pitch: Double, rhythm: Double)? {
+        switch self {
+        case .natural: return nil
+        case .calm: return (0.4, 0.55)
+        case .lively: return (0.85, 0.95)
+        }
+    }
+}
+
+extension Settings {
+    public var tone: VoiceTone {
+        get { defaults.string(forKey: "voiceTone").flatMap(VoiceTone.init(rawValue:)) ?? .natural }
+        set { defaults.set(newValue.rawValue, forKey: "voiceTone") }
+    }
+}
+
 public struct PiperPaths {
     public static let port = 5591
     public let base: URL
@@ -63,12 +91,16 @@ public struct PiperPaths {
 public enum PiperRequest {
     static func url(_ path: String, port: Int) -> URL { URL(string: "http://127.0.0.1:\(port)/\(path)")! }
 
-    public static func synthesize(text: String, voice: VoiceChoice, speed: VoiceSpeed, port: Int) -> URLRequest {
+    public static func synthesize(text: String, voice: VoiceChoice, speed: VoiceSpeed, tone: VoiceTone = .natural, port: Int) -> URLRequest {
         var request = URLRequest(url: url("synthesize", port: port))
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "content-type")
         request.timeoutInterval = 30
-        let body: [String: Any] = ["text": text, "voice": voice.rawValue, "length_scale": speed.lengthScale]
+        var body: [String: Any] = ["text": text, "voice": voice.rawValue, "length_scale": speed.lengthScale]
+        if let variation = tone.variation {
+            body["noise_scale"] = variation.pitch
+            body["noise_w_scale"] = variation.rhythm
+        }
         request.httpBody = try? JSONSerialization.data(withJSONObject: body)
         return request
     }

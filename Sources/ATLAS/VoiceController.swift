@@ -42,6 +42,12 @@ final class VoiceController {
     private var sessionID = 0
     private let settings: Settings
     private var loop: VoiceLoop?
+    let voiceProfile = VoiceProfileStore(url: FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        .appendingPathComponent("ATLAS/voice-profile.json"))
+    private var latency = LatencyStats()
+    private(set) var lastDecodeMs: Double?
+    private(set) var lastModelMs: Double?
+    private(set) var enrolling = false
     private var listener: Listener?
 
     init(settings: Settings, chat: ChatWindowController, conversation: @escaping () -> Conversation?) {
@@ -53,6 +59,16 @@ final class VoiceController {
         whisper = WhisperServer(paths: paths, settings: settings)
         whisperListener = WhisperListener(server: whisper)
         whisperListener.noiseReduction = { settings.noiseReduction }
+        whisperListener.voiceProfile = { [weak self] in
+            guard let self, settings.checksSpeaker, self.voiceProfile.exists else { return nil }
+            return self.voiceProfile
+        }
+        whisperListener.onOtherSpeaker = { [weak self] in
+            self?.voiceStage = nil
+            self?.chat.setStatus("Dinliyorum · Başka bir ses duydum, yanıt vermedim")
+        }
+        whisperListener.onDecoded = { [weak self] ms in self?.lastDecodeMs = ms }
+        whisperListener.onInterruptConfirmed = { [weak self] ms in self?.loop?.latency.record("kesme", ms: ms) }
         chat.stopMicrophone = { [weak self] in self?.stopAll() }
         chat.voiceStatus = { [weak self] in self?.diagnostic ?? "Dinleme durumu bilinmiyor." }
         if let last = voiceStage, ["ses algılama","ses tanıma","yanıt hazırlığı","ses oynatma"].contains(last) {
@@ -66,6 +82,7 @@ final class VoiceController {
             if self.listener === self.whisperListener, let timing = self.whisperListener.wakeTiming,
                let label = timing.label(started:now) {
                 self.wakeLabel = label
+                self.loop?.latency.record("uyandırma", ms: (now - timing.lastVoice) * 1000)
                 if now - timing.lastVoice > 1.2 { self.chat.append("BİLGİ","Gecikme · " + label) }
             }
             // Do not put synchronous Music Apple events ahead of the greeting.
@@ -131,7 +148,8 @@ final class VoiceController {
     private var wakePhrase: String { whisper.wakeModelEnabled ? "“Hey Atlas”" : "“Atlas”" }
 
     /// Real values only: the listening line and the delays measured in this session.
-    var healthInfo: (listening: String, latency: LatencyStats) { (diagnostic, loop?.latency ?? LatencyStats()) }
+    var healthInfo: (listening: String, latency: LatencyStats) { (diagnostic, loop?.latency ?? latency) }
+    var microphoneLevel: Double { isActive ? whisperListener.level : 0 }
 
     private var diagnostic: String {
         if preparing { return "Dinleme hazırlanıyor. Mikrofon henüz doğrulanmadı." }
@@ -250,6 +268,49 @@ final class VoiceController {
         chat.setStatus("Hazır")
     }
 
+    /// Learns the user's voice from a few sentences. Recordings stay in memory and are never written to disk.
+    func enroll(progress: @escaping (String) -> Void) async -> String {
+        guard !enrolling else { return "Ses profili kaydı zaten sürüyor." }
+        guard whisper.isInstalled, whisper.speakerModelInstalled else { return "Önce “Ses Profilini Kur” ile küçük modeli indir." }
+        guard await AVCaptureDevice.requestAccess(for: .audio) else { return "Mikrofon izni yok." }
+        let wasListening = listeningMode
+        stopAll()
+        for _ in 0..<30 where isActive { try? await Task.sleep(nanoseconds: 100_000_000) }
+        guard !isActive, !preparing else { return "Dinleme kapanmadı, biraz sonra tekrar dene." }
+        enrolling = true
+        progress("Hazırlanıyor…")
+        var prints: [[Double]] = []
+        if await whisper.ensureRunning() {
+            whisperListener.musicWakeMode = false
+            whisperListener.waitingForWake = false
+            for (i, sentence) in VoiceProfileStore.sentences.enumerated() {
+                for attempt in 0..<2 {
+                    progress("\(i + 1)/\(VoiceProfileStore.sentences.count) · Şunu söyle: “\(sentence)”" + (attempt == 0 ? "" : " (duyamadım, bir daha)"))
+                    if let print = await whisperListener.sample(timeout: 12), !print.isEmpty { prints.append(print); break }
+                }
+            }
+        }
+        whisperListener.stop()
+        enrolling = false
+        let saved = voiceProfile.enroll(prints)
+        if wasListening { autoStart() }
+        return saved ? "Ses profilin hazır ✓ \(prints.count) örnekten oluşturuldu. Ses kaydı saklanmadı."
+            : "Profil oluşturulamadı (\(prints.count) örnek duyuldu). Sessiz bir odada, tek başına tekrar dene."
+    }
+
+    var isSpeaking: Bool { speaking }
+
+    /// A gesture may only stop ATLAS's own voice; it never starts or cancels a request.
+    func silence() {
+        guard speaking else { return }
+        if let loop { loop.interruptSpeech() } else { speaker.stop() }
+    }
+
+    /// Puts the real listening state back after a tool ran outside a conversation.
+    func refreshStatus() {
+        if isActive, !speaking { showInputState() } else if !isActive { chat.setStatus("Hazır") }
+    }
+
     func testVoice() {
         Task { await speaker.speak("Merhaba, ben ATLAS. Bu bir ses denemesi.") }
     }
@@ -267,7 +328,7 @@ final class VoiceController {
 
     /// Picks the listener, checks permissions and builds a fresh loop. nil when something is missing.
     private func prepare() async -> VoiceLoop? {
-        guard !preparing, !isActive else { return nil }
+        guard !preparing, !isActive, !enrolling else { return nil }
         let session = sessionID
         preparing = true
         defer { preparing = false }
@@ -311,16 +372,23 @@ final class VoiceController {
             speaker: speaker,
             respond: { [weak self] text in
                 guard let conversation = self?.conversation() else { throw AtlasError.missingKey }
+                let started = Date()
+                defer { self?.lastModelMs = Date().timeIntervalSince(started) * 1000 }
                 return try await conversation.send(text, spoken: true, voiceStatus: self?.diagnostic)
             },
             onEvent: { [weak self] event in self?.handle(event) })
         loop.respondStreaming = { [weak self] text, sink in
             guard let conversation = self?.conversation() else { throw AtlasError.missingKey }
+            let started = Date()
+            defer { self?.lastModelMs = Date().timeIntervalSince(started) * 1000 }
             return try await conversation.sendStreaming(text, voiceStatus: self?.diagnostic, onEvent: sink)
         }
         loop.voiceModeProvider = { [weak self] in self?.settings.voiceMode ?? .balanced }
         loop.runLocal = { [weak self] command in await self?.conversation()?.runLocal(command) }
+        loop.conversationTimeout = TimeInterval(settings.conversationSeconds)
         loop.mediaPlaying = { [weak self] in self?.musicPlaying ?? false }
+        // Keep this session's measurements when the loop is rebuilt.
+        loop.latency = self.loop?.latency ?? latency
         self.loop = loop
         return loop
     }

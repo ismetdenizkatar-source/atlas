@@ -3,8 +3,8 @@ import XCTest
 
 final class M78ServerTests: XCTestCase {
     func testStaleServerWithoutWakeIsNotReused() {
-        let old = Data(#"{"ok":true,"model":"m"}"#.utf8)
-        let fresh = Data(#"{"ok":true,"model":"m","wake":true}"#.utf8)
+        let old = Data(#"{"ok":true,"model":"m","version":3}"#.utf8)
+        let fresh = Data(#"{"ok":true,"model":"m","wake":true,"version":3}"#.utf8)
         XCTAssertFalse(WhisperRequest.healthMatches(old, model: "m", wake: true))
         XCTAssertTrue(WhisperRequest.healthMatches(old, model: "m", wake: false))
         XCTAssertTrue(WhisperRequest.healthMatches(fresh, model: "m", wake: true))
