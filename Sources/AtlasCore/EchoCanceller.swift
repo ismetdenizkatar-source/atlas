@@ -33,8 +33,9 @@ public final class EchoCanceller {
     public var reduction: Double? { before > 0 && after > 0 && adapted > 32_000 ? 10 * log10(before / after) : nil }
 
     /// `reference` is what ATLAS plays, as long as `microphone`. Returns the microphone without ATLAS's voice.
-    public func process(_ microphone: [Float], reference: [Float]) -> [Float] {
-        guard microphone.count == reference.count, !microphone.isEmpty else { return microphone }
+    public func process(_ raw: [Float], reference: [Float]) -> [Float] {
+        guard raw.count == reference.count, !raw.isEmpty else { return raw }
+        let microphone = raw.map { $0.isFinite ? $0 : 0 }
         typealias Wide = SIMD8<Float>
         let taps = Self.taps, stride = MemoryLayout<Wide>.stride
         let w = UnsafeMutableRawPointer(weights)
@@ -54,7 +55,7 @@ public final class EchoCanceller {
             for k in 0..<(taps / 8) {
                 sum += w.loadUnaligned(fromByteOffset: k * stride, as: Wide.self) * x.loadUnaligned(fromByteOffset: k * stride, as: Wide.self)
             }
-            let mic = microphone[i].isFinite ? microphone[i] : 0
+            let mic = microphone[i]
             let error = mic - sum.sum()
             out[i] = error
             errorSum += error * error

@@ -25,10 +25,19 @@ extension M6 {
         guard let last = words.last else { return [] }
         var out: [(String, Bool)] = []
         var stem: String?
-        if let range = last.range(of: #"(?i)(?:['’](?:[yn]?[ıiuü]|n[ıiuü]n|[ıiuü]n)|(?<=\p{L}{5})[yn]?[ıiuü])$"#, options: .regularExpression) {
+        func add(_ pattern: String) {
+            guard let range = last.range(of: pattern, options: .regularExpression) else { return }
             words[words.count - 1] = String(last[..<range.lowerBound])
-            stem = words.joined(separator: " ")
-            out.append((stem!, true))
+            let text = words.joined(separator: " ")
+            if stem == nil { stem = text }
+            out.append((text, true))
+        }
+        if last.contains(where: { "'’".contains($0) }) {
+            add(#"(?i)['’](?:[yn]?[ıiuü]n?)$"#)
+        } else {
+            // "syonu" can be "syon-u" or "syo-nu": try the shorter ending first.
+            add(#"(?i)(?<=\p{L}{5})[ıiuü]$"#)
+            add(#"(?i)(?<=\p{L}{4}[aeıioöuü])[yn][ıiuü]$"#)
         }
         let base = stem ?? query
         let swaps: [Character: String] = ["b": "p", "p": "b", "d": "t", "t": "d", "g": "k", "k": "g", "c": "ç", "ç": "c", "v": "f", "f": "v"]
