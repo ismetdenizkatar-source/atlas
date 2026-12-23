@@ -1,0 +1,4 @@
+PROBE pompalamasyonu -> (query: "pompalamasyon", sure: true) => choices([AtlasCore.SongOption(title: "Pompalamasyon", artist: "Diyar Pala"), AtlasCore.SongOption(title: "Pompalamasyon", artist: "HaN")])
+PROBE pompalamasyonu -> (query: "pompalamasyo", sure: true) => missing
+PROBE pompalamasyonu -> (query: "bompalamasyon", sure: false) => choices([AtlasCore.SongOption(title: "Pompalamasyon", artist: "Diyar Pala"), AtlasCore.SongOption(title: "Pompalamasyon", artist: "HaN")])
+PROBE bombalamasyon -> (query: "pombalamasyon", sure: false) => choices([AtlasCore.SongOption(title: "Pompalamasyon", artist: "Diyar Pala"), AtlasCore.SongOption(title: "Pompalamasyon", artist: "HaN")])
