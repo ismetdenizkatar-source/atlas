@@ -95,7 +95,7 @@ final class M92GitHubTests: XCTestCase {
         XCTAssertEqual(GitHub.sentence([run(1, "success", at: 0), run(2, "failure", at: 3600)], project: "ATLAS", now: now),
                        "ATLAS: son derleme başarısız oldu (1 saat önce): Değişiklik.")
         XCTAssertTrue(GitHub.sentence([run(3, nil, at: 7000)], project: "X", now: now).contains("sürüyor"))
-        XCTAssertTrue(GitHub.sentence([], project: "X", now: now).contains("kaydı yok"))
+        XCTAssertTrue(GitHub.sentence([BuildRun](), project: "X", now: now).contains("kaydı yok"))
     }
 
     func testOnlyNewFailuresOnMainAreNews() {
