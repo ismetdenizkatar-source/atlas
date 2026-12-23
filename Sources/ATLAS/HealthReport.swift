@@ -76,11 +76,14 @@ enum HealthReport {
             .compactMap { file -> (URL, Date)? in
                 (try? file.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate).map { (file, $0) }
             }
-        guard let (file, last) = reports.max(by: { $0.1 < $1.1 }) else { return "kayıt yok" }
+            .sorted { $0.1 > $1.1 }
+        guard let (file, last) = reports.first else { return "kayıt yok" }
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: "tr_TR")
         formatter.dateFormat = "d MMMM HH.mm"
+        func text(_ url: URL) -> String { (try? String(contentsOf: url, encoding: .utf8)) ?? "" }
+        let older = reports.dropFirst().prefix(2).map { "\nönceki: " + formatter.string(from: $0.1) + " · " + (CrashSummary.line(text($0.0)) ?? "okunamadı") }
         return formatter.string(from: last) + " (toplam \(reports.count))"
-            + ((try? String(contentsOf: file, encoding: .utf8)).flatMap(CrashSummary.parse).map { "\n" + $0 } ?? "")
+            + (CrashSummary.parse(text(file)).map { "\n" + $0 } ?? "") + older.joined()
     }
 }
