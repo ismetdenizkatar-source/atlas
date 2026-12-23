@@ -26,9 +26,9 @@ public enum CrashSummary {
     public static func parse(_ report: String) -> String? {
         guard let (header, body, frames) = read(report) else { return nil }
         let exception = body["exception"]
-        var lines = ["sürüm " + (header["app_version"]?.stringValue ?? "?") + ", "
-            + [exception?["type"]?.stringValue, exception?["signal"]?.stringValue, body["termination"]?["indicator"]?.stringValue]
-            .compactMap { $0 }.joined(separator: " / ")]
+        let version: String = header["app_version"]?.stringValue ?? "?"
+        let kinds: [String?] = [exception?["type"]?.stringValue, exception?["signal"]?.stringValue, body["termination"]?["indicator"]?.stringValue]
+        var lines: [String] = ["sürüm \(version), " + kinds.compactMap { $0 }.joined(separator: " / ")]
         if case .object(let notes)? = body["asi"] {
             for text in notes.values.compactMap(\.arrayValue).joined().compactMap(\.stringValue).prefix(2) {
                 lines.append("neden: " + String(text.prefix(300)))
@@ -49,8 +49,10 @@ public enum CrashSummary {
     /// Version and the first ATLAS function, for older crashes.
     public static func line(_ report: String) -> String? {
         guard let (header, _, frames) = read(report) else { return nil }
-        let ours = frames.first { $0.image == "ATLAS" }
-        return mask("sürüm " + (header["app_version"]?.stringValue ?? "?") + " · " + (ours.map { $0.symbol ?? "ATLAS +\($0.offset)" } ?? "ATLAS dışında"))
+        let version: String = header["app_version"]?.stringValue ?? "?"
+        var place = "ATLAS dışında"
+        if let ours = frames.first(where: { $0.image == "ATLAS" }) { place = ours.symbol ?? "ATLAS +\(ours.offset)" }
+        return mask("sürüm \(version) · \(place)")
     }
 
     private static func mask(_ text: String) -> String {
