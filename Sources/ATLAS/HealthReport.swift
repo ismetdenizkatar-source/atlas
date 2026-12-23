@@ -68,16 +68,19 @@ enum HealthReport {
         return Diagnostics.usage(psOutput: String(decoding: data, as: UTF8.self))
     }
 
-    /// Only the date of the newest macOS crash report for ATLAS; the report itself is not opened.
+    /// Date and technical reason of the newest macOS crash report for ATLAS. It is shown here, never sent.
     private static func lastCrash() -> String {
         let folder = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Logs/DiagnosticReports")
         guard let files = try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: [.contentModificationDateKey]) else { return "okunamadı" }
-        let dates = files.filter { $0.lastPathComponent.hasPrefix("ATLAS") }
-            .compactMap { try? $0.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate }
-        guard let last = dates.max() else { return "kayıt yok" }
+        let reports = files.filter { $0.lastPathComponent.hasPrefix("ATLAS") && $0.pathExtension == "ips" }
+            .compactMap { file -> (URL, Date)? in
+                (try? file.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate).map { (file, $0) }
+            }
+        guard let (file, last) = reports.max(by: { $0.1 < $1.1 }) else { return "kayıt yok" }
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: "tr_TR")
         formatter.dateFormat = "d MMMM HH.mm"
-        return formatter.string(from: last) + " (toplam \(dates.count))"
+        return formatter.string(from: last) + " (toplam \(reports.count))"
+            + ((try? String(contentsOf: file, encoding: .utf8)).flatMap(CrashSummary.parse).map { "\n" + $0 } ?? "")
     }
 }

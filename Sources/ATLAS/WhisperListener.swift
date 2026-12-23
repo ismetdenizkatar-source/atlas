@@ -23,17 +23,25 @@ final class WhisperServer {
     var wakeModelEnabled: Bool { settings.heyAtlasModel && paths.isWakeModelInstalled(fileExists: FileManager.default.fileExists(atPath:)) }
 
     var speakerModelInstalled: Bool { paths.isSpeakerModelInstalled(fileExists: FileManager.default.fileExists(atPath:)) }
-    var processID: Int32? { process.flatMap { $0.isRunning ? $0.processIdentifier : nil } }
+    /// A matching server left over from an ATLAS that crashed. It is used, and closed with ATLAS like its own.
+    private var adopted: Int32?
+    var processID: Int32? { process.flatMap { $0.isRunning ? $0.processIdentifier : nil } ?? adopted.flatMap { kill($0, 0) == 0 ? $0 : nil } }
 
     func ensureRunning() async -> Bool {
         guard isInstalled else { return false }
         let wake = paths.isWakeModelInstalled(fileExists: FileManager.default.fileExists(atPath:))
         let speaker = speakerModelInstalled
-        if let process, process.isRunning, runningModel == settings.whisperModel, runningWake == wake, runningSpeaker == speaker { return true }
+        if processID != nil, runningModel == settings.whisperModel, runningWake == wake, runningSpeaker == speaker { return true }
         shutdown()
         if let health = await healthData() {
             // Something already answers on the port, often a server left over from an earlier ATLAS.
-            if WhisperRequest.healthMatches(health, model: settings.whisperModel.repo, wake: wake, speaker: speaker) { return true }
+            if WhisperRequest.healthMatches(health, model: settings.whisperModel.repo, wake: wake, speaker: speaker) {
+                adopted = Self.serverPIDs().first
+                runningModel = settings.whisperModel
+                runningWake = wake
+                runningSpeaker = speaker
+                return true
+            }
             Self.stopStaleServers()
             for _ in 0..<20 where await healthData() != nil { try? await Task.sleep(nanoseconds: 200_000_000) }
         }
@@ -84,6 +92,8 @@ final class WhisperServer {
 
     func shutdown() {
         if let process, process.isRunning { process.terminate() }
+        if let adopted { kill(adopted, SIGTERM) }
+        adopted = nil
         process = nil
         runningModel = nil
         runningWake = false
@@ -110,12 +120,16 @@ final class WhisperServer {
     }
 
     /// Stops ATLAS's own Whisper servers that hold the port with an outdated setup (never other programs).
-    static func stopStaleServers() {
+    static func stopStaleServers() { for id in serverPIDs() { kill(id, SIGTERM) } }
+
+    private static func serverPIDs() -> [Int32] {
+        var found: [Int32] = []
         for pid in output("/usr/sbin/lsof", ["-ti", "tcp:\(WhisperRequest.port)", "-sTCP:LISTEN"]).split(separator: "\n") {
             guard let id = Int32(pid.trimmingCharacters(in: .whitespaces)),
                   output("/bin/ps", ["-p", "\(id)", "-o", "command="]).contains("atlas_whisper.py") else { continue }
-            kill(id, SIGTERM)
+            found.append(id)
         }
+        return found
     }
 
     private static func output(_ path: String, _ arguments: [String]) -> String {
@@ -213,6 +227,8 @@ final class WhisperListener: Listener {
     /// From "the call is complete" to "ATLAS is silent", in milliseconds.
     var onInterruptConfirmed: ((Double) -> Void)?
     private(set) var level: Double = 0
+    /// The early check asks the small "Hey Atlas" model instead of Whisper.
+    private var previewScores = false
 
     private func cancelPreview() {
         probeID &+= 1
@@ -255,7 +271,8 @@ final class WhisperListener: Listener {
             let interrupted = interruption.pending
             let musicOnly = musicWakeMode
             let gated = waitingForWake && !interrupted && server.wakeModelEnabled
-            previewEnabled = !interrupted && waitingForWake && !gated
+            previewEnabled = !interrupted && waitingForWake
+            previewScores = gated
             guard remaining > 0, let audio = await capture(timeout: remaining),
                   current == generation, !Task.isCancelled else { return nil }
             if let text = injected {
@@ -263,7 +280,13 @@ final class WhisperListener: Listener {
                 cancelPreview()
                 return text
             }
-            if gated {
+            var clearCall = false
+            let early = await previewTask?.value
+            guard current == generation, !Task.isCancelled else { return nil }
+            if gated, let early, WakeWord.parse(early) == .wakeOnly {
+                clearCall = true
+            } else if gated {
+                decodeStart = ProcessInfo.processInfo.systemUptime
                 // Only a clip the "Hey Atlas" model accepts is worth a Whisper pass.
                 let wav = WAVEncoder.pcm16(samples: audio, sampleRate: Int(Self.sampleRate))
                 let score = await server.wakeScore(wav)
@@ -271,6 +294,7 @@ final class WhisperListener: Listener {
                 guard current == generation, !Task.isCancelled else { return nil }
                 if verdict == .reject { onRejected?(); onWakeScore?(score); continue }
                 onWakeScore?(score)
+                clearCall = WakeGate.isClearCall(score: score, clipSeconds: Double(audio.count) / Self.sampleRate)
             }
             // Not while ATLAS itself is talking: its own voice in the clip would hide the user's.
             if !interrupted, let profile = voiceProfile?() {
@@ -290,10 +314,11 @@ final class WhisperListener: Listener {
             // An unchanged preview can finish during or after capture.
             // Only a standalone wake may finish capture early. Mixed commands
             // still use the original end-of-speech boundary.
-            let early = await previewTask?.value
             cancelPreview()
             guard current == generation, !Task.isCancelled else { return nil }
-            if let early, WakeWord.parse(early) == .wakeOnly {
+            if clearCall {
+                decoded = "Hey Atlas"
+            } else if let early, WakeWord.parse(early) == .wakeOnly {
                 decoded = early
             } else {
                 decodeStart = ProcessInfo.processInfo.systemUptime
@@ -586,11 +611,18 @@ final class WhisperListener: Listener {
     private func previewWake() {
         let probe = probeID
         let clip = utterance
+        let scoring = previewScores
         decodeStart = ProcessInfo.processInfo.systemUptime
         previewTask = Task { [weak self, server] in
             guard !Task.isCancelled else { return nil }
             let wav = WAVEncoder.pcm16(samples: clip, sampleRate: 16_000)
-            let text = try? await server.transcribe(wav,checkingWake:true,preview:true)
+            let text: String?
+            if scoring {
+                let score = await server.wakeScore(wav)
+                text = WakeGate.isClearCall(score: score, clipSeconds: Double(clip.count) / 16_000) ? "Hey Atlas" : nil
+            } else {
+                text = try? await server.transcribe(wav,checkingWake:true,preview:true)
+            }
             guard let self, self.probeID == probe, !Task.isCancelled else { return nil }
             if self.preview.decoded(text) == .accept, self.collecting {
                 self.finish(self.utterance)

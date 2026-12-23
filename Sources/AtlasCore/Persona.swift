@@ -2,6 +2,9 @@ import Foundation
 
 /// ATLAS's character and the context it needs every turn.
 public enum Persona {
+    /// Text before this line is identical on every request; see ClaudeClient.systemValue.
+    static let changingPart = "Şu anki tarih ve saat:"
+
     public static func systemPrompt(userName: String?, now: Date, timeZone: TimeZone, spoken: Bool = false, voiceMode: VoiceMode = .balanced) -> String {
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: "tr_TR")
@@ -87,7 +90,7 @@ public enum Persona {
         Yapamadığın bir şeyi yapmış gibi davranma.
         Emin olmadığın güncel bilgileri kesinmiş gibi söyleme.
         \(who)
-        Şu anki tarih ve saat: \(when).
+        \(changingPart) \(when).
         """
         if spoken {
             prompt += """

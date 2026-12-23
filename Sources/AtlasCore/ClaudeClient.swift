@@ -70,25 +70,29 @@ public final class ClaudeClient {
 
     /// Tool-use request with raw content blocks. `model` nil uses the client's default.
     public func complete(system: String, messages: [JSONValue], tools: [JSONValue], toolChoiceNone: Bool = false,
-                         model: String? = nil, maxTokens: Int,
+                         model: String? = nil, maxTokens: Int, effort: String? = nil,
                          onText: (@MainActor (String) -> Void)? = nil) async throws -> AssistantTurn {
         var request = makeRequest(path: "messages", method: "POST")
         var body: [String: JSONValue] = [
             "model": .string(model ?? self.model),
             "max_tokens": .number(Double(maxTokens)),
-            "system": .string(system),
+            "system": Self.systemValue(system),
             "messages": .array(messages),
         ]
         if !tools.isEmpty {
             body["tools"] = .array(tools)
             if toolChoiceNone { body["tool_choice"] = ["type": "none"] }
         }
+        if let effort { body["output_config"] = ["effort": .string(effort)] }
+        // Sorted keys keep the request prefix byte-identical, otherwise the prompt cache never matches.
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = .sortedKeys
         if let onText {
             body["stream"] = .bool(true)
-            request.httpBody = try JSONEncoder().encode(JSONValue.object(body))
+            request.httpBody = try encoder.encode(JSONValue.object(body))
             return try await stream(request, onText: onText)
         }
-        request.httpBody = try JSONEncoder().encode(JSONValue.object(body))
+        request.httpBody = try encoder.encode(JSONValue.object(body))
         let data = try await perform(request)
 
         guard let root = try? JSONDecoder().decode(JSONValue.self, from: data),
@@ -98,6 +102,14 @@ public final class ClaudeClient {
             stopReason: root["stop_reason"]?.stringValue ?? "",
             inputTokens: Int(root["usage"]?["input_tokens"]?.doubleValue ?? 0),
             outputTokens: Int(root["usage"]?["output_tokens"]?.doubleValue ?? 0))
+    }
+
+    /// Tools and the fixed instructions are the same on every request: Claude keeps them cached for five minutes
+    /// and starts answering sooner. Everything from the clock line on changes and stays outside the cache.
+    static func systemValue(_ system: String) -> JSONValue {
+        guard let marker = system.range(of: Persona.changingPart), marker.lowerBound > system.startIndex else { return .string(system) }
+        return [["type": "text", "text": .string(String(system[..<marker.lowerBound])), "cache_control": ["type": "ephemeral"]],
+                ["type": "text", "text": .string(String(system[marker.lowerBound...]))]]
     }
 
     static func assistantTurn(content: [JSONValue], stopReason: String, inputTokens: Int, outputTokens: Int) -> AssistantTurn {
