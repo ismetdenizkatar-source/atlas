@@ -112,7 +112,7 @@ public final class Conversation {
             lastFragment = nil
             reply = diagnostic
         } else if let tools {
-            let request = Task { try await self.runWithTools(window, system: system, maxTokens: maxTokens, executor: tools) }
+            let request = Task { try await self.runWithTools(window, system: system, maxTokens: maxTokens, effort: spoken ? "low" : nil, executor: tools) }
             pending = request
             defer { pending = nil }
             do {
@@ -259,7 +259,7 @@ public final class Conversation {
     }
 
     /// The tool loop. Assistant blocks are sent back exactly as received; only the final text enters history.
-    private func runWithTools(_ window: [ChatMessage], system: String, maxTokens: Int, executor: ToolExecutor) async throws -> (String, [String]) {
+    private func runWithTools(_ window: [ChatMessage], system: String, maxTokens: Int, effort: String?, executor: ToolExecutor) async throws -> (String, [String]) {
         let previous = lastFragment
         let choices = pendingSongs
         let artist = pendingArtist
@@ -384,7 +384,9 @@ public final class Conversation {
             let turn = try await client.complete(
                 system: system, messages: messages,
                 tools: ToolCatalog.definitions(timeZone: .current, includeExpert: includeExpert) + extra,
-                toolChoiceNone: forceNoTools, model: model, maxTokens: maxTokens, onText: onText)
+                toolChoiceNone: forceNoTools, model: model, maxTokens: maxTokens,
+                // The expert model keeps its own depth; it is only asked for hard questions.
+                effort: model == nil ? effort : nil, onText: onText)
             try Task.checkCancellation()
             guard generation == revision else { throw CancellationError() }
             sources += M6.sources(turn.content).filter { !sources.contains($0) }

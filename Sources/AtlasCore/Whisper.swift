@@ -254,6 +254,13 @@ public enum WakeGate: Equatable {
         return "Hey Atlas puanı \(comma(score)) (eşik \(comma(threshold)))"
     }
 
+    /// A short clip the model is sure about is the call itself, so ATLAS can answer without a second look by Whisper.
+    /// Longer clips may hold a command after the name and still go to Whisper.
+    public static func isClearCall(score: Double?, clipSeconds: Double) -> Bool {
+        guard let score else { return false }
+        return score >= 0.5 && clipSeconds <= 2.0
+    }
+
     /// nil means the model could not answer: let Whisper decide, as before.
     public static func decide(_ score: Double?) -> WakeGate {
         guard let score else { return .fallback }
