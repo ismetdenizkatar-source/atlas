@@ -41,7 +41,7 @@ final class M813RequestSpeedTests: XCTestCase {
         XCTAssertTrue(first[1]["text"]?.stringValue?.hasPrefix("Şu anki tarih ve saat") ?? false)
     }
 
-    func testAPromptWithoutTheMarkerStaysPlain() {
+    func testAPromptWithoutTheMarkerStaysPlain() async {
         XCTAssertEqual(ClaudeClient.systemValue("Kısa."), .string("Kısa."))
     }
 }
