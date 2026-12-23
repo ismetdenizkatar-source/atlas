@@ -7,6 +7,7 @@ public struct SongOption: Equatable, Sendable {
     public let title: String
     public let artist: String
     public var query: String { artist + " " + title }
+    public init(title: String, artist: String) { self.title = title; self.artist = artist }
 
     static func selected(_ reply: String, from options: [SongOption]) -> String? {
         var input = reply
