@@ -34,6 +34,11 @@ final class SettingsWindowController: NSWindowController, NSTableViewDataSource,
     private let musicCheckbox = NSButton(checkboxWithTitle: "Son 16 parçayı öneriler ve sanatçı seçimi için hatırla", target: nil, action: nil)
     private let airDeckCheckbox = NSButton(checkboxWithTitle: "AirDeck'i aç (kamerayı kullanır)", target: nil, action: nil)
     private let airDeckLabel = NSTextField(wrappingLabelWithString: "Durum: kapalı")
+    private let gesturePopup = NSPopUpButton()
+    private let gestureLabel = NSTextField(wrappingLabelWithString: "")
+    private var gestureTargets: [String] = []
+    var airDeck: AirDeckController?
+    var routineNames: (() -> [String])?
     private var slotPopups: [AirDeckSlot: NSPopUpButton] = [:]
     private let eventPopup = NSPopUpButton()
     private let quietCheckbox = NSButton(checkboxWithTitle: "23.00–08.00 arasında yalnızca yazıyla hatırlat", target: nil, action: nil)
@@ -190,7 +195,7 @@ final class SettingsWindowController: NSWindowController, NSTableViewDataSource,
 
         eventPopup.addItems(withTitles: Settings.eventLeadChoices.map { $0 == 0 ? "Kapalı" : "\($0) dakika önce" })
         secondsPopup.addItems(withTitles: Self.secondChoices.map { "\($0) saniye" })
-        for control in [secondsPopup, onlyMeCheckbox, guestCheckbox, orbCheckbox, musicCheckbox, airDeckCheckbox, eventPopup, quietCheckbox, buildsCheckbox] as [NSControl] {
+        for control in [secondsPopup, onlyMeCheckbox, guestCheckbox, orbCheckbox, musicCheckbox, airDeckCheckbox, eventPopup, quietCheckbox, buildsCheckbox, gesturePopup] as [NSControl] {
             control.target = self
             control.action = #selector(extrasChanged)
         }
@@ -209,7 +214,7 @@ final class SettingsWindowController: NSWindowController, NSTableViewDataSource,
             if ok { self.onListenChanged?() } else { self.speakerLabel.stringValue = "Kurulum tamamlanamadı. Son mesaj: \(last)" }
         }
         githubField.placeholderString = "github_pat_…"
-        for small in [githubLabel, airDeckLabel, speakerLabel, permissionLabel, updateLabel] {
+        for small in [githubLabel, gestureLabel, airDeckLabel, speakerLabel, permissionLabel, updateLabel] {
             small.font = .systemFont(ofSize: 12)
             small.textColor = .secondaryLabelColor
         }
@@ -260,7 +265,10 @@ final class SettingsWindowController: NSWindowController, NSTableViewDataSource,
                      note("Aynı adlı şarkıyı birkaç kişi söylüyorsa ATLAS önce dinlediğin sanatçılara, sözlüğündeki sanatçılara ve Müzik kütüphanene bakar; emin olamazsa sorar."),
                      label("Video"), note("Açık YouTube videosunda: “30 saniye ileri sar”, “hızı 1.5 yap”, “sesi kapat”, “sonraki videoya geç”, “videoyu baştan başlat”."),
                      label("AirDeck: el hareketleri"), airDeckCheckbox, airDeckLabel,
-                     note("Açık avucunu kameraya bir saniyeye yakın sabit tut: dairesel panel açılır. Elini bir yöne götür ve yumruk yap: o yöndeki işlem çalışır. Seste yumruğu tutarsan devam eder. Şarkı seçmek için iki parmağını (✌️) yarım saniye göster: playlist'lerin açılır. Açık elini aşağı ya da yukarı götürünce liste kayar, uzaklaştıkça hızlanır; yumruk seçer, sola götürmek geri döner. ATLAS konuşurken açık avuç onu susturur. Görüntü Mac'ten çıkmaz ve kaydedilmez. Kamera yalnızca bu kutu işaretliyken açıktır.")] + slotRows,
+                     note("Açık avucunu kameraya bir saniyeye yakın sabit tut: dairesel panel açılır. Elini bir yöne götür ve yumruk yap: o yöndeki işlem çalışır. Seste yumruğu tutarsan devam eder. Şarkı seçmek için iki parmağını (✌️) yarım saniye göster: playlist'lerin açılır. Açık elini aşağı ya da yukarı götürünce liste kayar, uzaklaştıkça hızlanır; yumruk seçer, sola götürmek geri döner. ATLAS konuşurken açık avuç onu susturur. Görüntü Mac'ten çıkmaz ve kaydedilmez. Kamera yalnızca bu kutu işaretliyken açıktır.")] + slotRows + [
+                     label("AirDeck: kendi hareketin"), row([button("Hareketi Öğret", #selector(teachGesture)), button("Unut", #selector(forgetGesture)), gesturePopup]), gestureLabel,
+                     note("Örneğin 👍 ya da 🤙. Yalnızca parmak noktalarının konumu saklanır, görüntü saklanmaz. Hiçbir onay penceresini onaylayamaz."),
+                     label("AirDeck: sunum"), note("“Sunum modunu aç” de ya da menüden seç. Açık elini sağa savur: sonraki slayt, sola savur: önceki. Panel ekrana gelmez. Keynote ve PowerPoint'te çalışır.")],
             .privacy: [label("Mac'inden ne çıkar?"),
                        note("Ses kaydın çıkmaz: tanıma ve konuşma bu Mac'te yapılır. Yazıya dönen isteğin ve ilgili hafıza kayıtları cevap için Claude'a gider. Şarkı adı Apple kataloğunda aranır. Proje takibi GitHub'dan yalnızca okur. Ekran görüntüsü yalnızca onaylarsan gönderilir."),
                        label("Ses profili"), note("Yalnızca bu Mac'te sayısal bir parmak izi olarak durur, kayıt saklanmaz. Hiçbir işlemi tek başına onaylamaz."),
@@ -423,6 +431,7 @@ final class SettingsWindowController: NSWindowController, NSTableViewDataSource,
             settings.eventLeadMinutes = lead
             onEventReminder?()
         }
+        if gestureTargets.indices.contains(gesturePopup.indexOfSelectedItem) { settings.handTarget = gestureTargets[gesturePopup.indexOfSelectedItem] }
         settings.watchBuilds = buildsCheckbox.state == .on
         settings.airDeck = airDeckCheckbox.state == .on
         for (slot, popup) in slotPopups { settings.setAirDeckAction(AirDeckAction.allCases[max(0, popup.indexOfSelectedItem)], for: slot) }
@@ -494,6 +503,12 @@ final class SettingsWindowController: NSWindowController, NSTableViewDataSource,
         briefingCheckbox.state = settings.morningBriefing ? .on : .off
         wakeCheckbox.state = settings.heyAtlasModel ? .on : .off
         eventPopup.selectItem(at: Settings.eventLeadChoices.firstIndex(of: settings.eventLeadMinutes) ?? 2)
+        let actions = AirDeckAction.allCases.filter { $0 != .nothing }, routines = routineNames?() ?? []
+        gestureTargets = actions.map(\.rawValue) + routines.map { "rutin:" + $0 }
+        gesturePopup.removeAllItems()
+        gesturePopup.addItems(withTitles: actions.map(\.title) + routines.map { "Rutin: " + $0 })
+        gesturePopup.selectItem(at: gestureTargets.firstIndex(of: settings.handTarget) ?? 0)
+        gestureLabel.stringValue = settings.handTemplate == nil ? "Henüz hareket öğretilmedi." : "Bir hareket kayıtlı ✓"
         buildsCheckbox.state = settings.watchBuilds ? .on : .off
         quietCheckbox.state = settings.quietNights ? .on : .off
         orbCheckbox.state = settings.floatingOrb ? .on : .off
@@ -557,6 +572,19 @@ final class SettingsWindowController: NSWindowController, NSTableViewDataSource,
                 self.show(AtlasError.unexpected(status: -1).turkishMessage, ok: false)
             }
         }
+    }
+
+    @objc private func teachGesture() {
+        guard let airDeck, airDeck.isRunning else { gestureLabel.stringValue = "Önce AirDeck'i aç."; return }
+        Task { @MainActor in
+            let answer = await airDeck.teach { self.gestureLabel.stringValue = $0 }
+            self.gestureLabel.stringValue = answer
+        }
+    }
+
+    @objc private func forgetGesture() {
+        airDeck?.forgetGesture()
+        gestureLabel.stringValue = "Hareket silindi."
     }
 
     @objc private func openProjects() { projects?.edit() }

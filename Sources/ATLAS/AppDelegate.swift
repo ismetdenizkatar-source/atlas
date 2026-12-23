@@ -17,6 +17,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private lazy var day = DayCenter(settings: settings, tools: tools, voice: voice, chat: chat)
     private lazy var airDeck = AirDeckController(settings: settings)
     private var airDeckItem: NSMenuItem?
+    private var presentItem: NSMenuItem?
     private lazy var floating = FloatingOrb(source: chat.orb)
 
     private let conversationLog = ConversationLog(url: FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
@@ -52,6 +53,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         airDeck.isSpeaking = { [weak self] in self?.voice.isSpeaking ?? false }
         airDeck.silence = { [weak self] in self?.voice.silence() }
         airDeck.perform = { [weak self] action in await self?.airDeckAction(action) }
+        airDeck.performTaught = { [weak self] in self?.taughtGesture() }
+        settingsWindow.airDeck = airDeck
+        settingsWindow.routineNames = { [weak self] in self?.day.routines.routines.map(\.name) ?? [] }
         airDeck.firstPage = { [weak self] in self?.firstDeckPage() }
         airDeck.choose = { [weak self] page, row in await self?.chooseDeckRow(page, row) }
         airDeck.onStatus = { [weak self] text in self?.settingsWindow.showAirDeck(text) }
@@ -152,6 +156,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             chat.conversation?.log = conversationLog
             chat.conversation?.localReply = { [weak self] text in
                 guard let self else { return nil }
+                if let answer = self.slideReply(text) { return answer }
                 if let answer = await self.day.reply(to: text) { return answer }
                 return await self.projects.reply(to: text, privateMode: self.chat.conversation?.privateMode ?? false)
             }
@@ -196,6 +201,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let deck = item("AirDeck (kamerayla el kontrolü)", #selector(toggleAirDeck), "")
         deck.state = settings.airDeck ? .on : .off
         airDeckItem = deck
+        let present = item("Sunum Modu", #selector(togglePresenting), "")
+        presentItem = present
+        menu.addItem(present)
         menu.addItem(deck)
         menu.addItem(item("Alarmı Sustur", #selector(stopRinging), ""))
         menu.addItem(item("Projeler…", #selector(openProjects), ""))
@@ -341,6 +349,39 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         return nil
     }
 
+    private func taughtGesture() {
+        let target = settings.handTarget
+        if target.hasPrefix("rutin:"), let routine = day.routines.named(String(target.dropFirst(6))) {
+            guard chat.conversation?.isWaiting != true else { return }
+            Task {
+                tools.beginTurn()
+                defer { tools.endTurn() }
+                chat.append("BİLGİ", await day.run(routine))
+            }
+        } else if let action = AirDeckAction(rawValue: target) { airDeck.run(action) }
+    }
+
+    private func slideReply(_ text: String) -> String? {
+        guard let command = SlideCommand.parse(text) else { return nil }
+        switch command {
+        case .next: return tools.slide(next: true).text
+        case .previous: return tools.slide(next: false).text
+        case .modeOn: return setPresenting(true)
+        case .modeOff: return setPresenting(false)
+        }
+    }
+
+    private func setPresenting(_ on: Bool) -> String {
+        airDeck.setPresenting(on)
+        presentItem?.state = on ? .on : .off
+        guard on else { return "Sunum modu kapandı." }
+        return settings.airDeck
+            ? "Sunum modu açık. Açık elini sağa savurunca sonraki, sola savurunca önceki slayta geçerim."
+            : "Sunum modu hazır ama kamera kapalı. Elle kontrol için AirDeck'i aç; “sonraki slayt” demek kamerasız da çalışır."
+    }
+
+    @objc func togglePresenting() { chat.append("BİLGİ", setPresenting(!airDeck.presenting)) }
+
     private func airDeckAction(_ action: AirDeckAction) async {
         if action == .talk { voice.toggleTalk(); return }
         // The tools belong to the running request; a gesture must not mix into it.
@@ -354,6 +395,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         case .previous: result = tools.videoActive ? await tools.run("brave", input: ["islem": "bastan"]) : await tools.run("muzik", input: ["islem": "onceki"])
         case .louder: result = await tools.run("ses_duzeyi", input: ["degisim": 6])
         case .quieter: result = await tools.run("ses_duzeyi", input: ["degisim": -6])
+        case .nextSlide, .previousSlide:
+            // During a talk nothing is spoken or shown for a slide that turned.
+            result = tools.slide(next: action == .nextSlide)
         case .silence, .talk, .list, .nothing: return
         }
         voice.refreshStatus()

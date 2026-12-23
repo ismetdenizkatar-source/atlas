@@ -68,7 +68,7 @@ public enum AirDeckSlot: String, CaseIterable, Sendable {
 }
 
 public enum AirDeckAction: String, CaseIterable, Sendable {
-    case playPause, next, previous, louder, quieter, silence, talk, list, nothing
+    case playPause, next, previous, louder, quieter, silence, talk, list, nextSlide, previousSlide, nothing
 
     public var title: String {
         switch self {
@@ -80,6 +80,8 @@ public enum AirDeckAction: String, CaseIterable, Sendable {
         case .silence: return "ATLAS'ı sustur"
         case .talk: return "ATLAS'la konuş"
         case .list: return "Şarkı listesi"
+        case .nextSlide: return "Sonraki slayt"
+        case .previousSlide: return "Önceki slayt"
         case .nothing: return "Boş"
         }
     }
@@ -93,6 +95,8 @@ public enum AirDeckAction: String, CaseIterable, Sendable {
         case .silence: return "Sus"
         case .talk: return "Konuş"
         case .list: return "Liste"
+        case .nextSlide: return "Slayt ›"
+        case .previousSlide: return "‹ Slayt"
         case .nothing: return "–"
         }
     }
@@ -104,7 +108,8 @@ public enum AirDeckAction: String, CaseIterable, Sendable {
 /// then a ring opens, the hand moves to a side and a fist selects it.
 public struct AirDeckRecognizer {
     public enum Event: Equatable, Sendable { case opened, moved(AirDeckSlot), selected(AirDeckSlot), repeated(AirDeckSlot), closed, stop
-        case listOpened, listMoved(Int), listSelected, listBack, listClosed }
+        case listOpened, listMoved(Int), listSelected, listBack, listClosed
+        case swiped(next: Bool), taught }
 
     static let holdToOpen = 0.7
     static let holdToStop = 0.45
@@ -133,12 +138,22 @@ public struct AirDeckRecognizer {
     /// After closing or stopping, the palm has to go away or change shape before it can start something again.
     private var needsRelease = false
 
+    /// Presentation: no ring on the screen, a sideways sweep turns the slide.
+    public var presenting = false { didSet { path = []; sweepBlocked = false } }
+    private var path: [(point: HandPoint, at: Double)] = []
+    private var sweepBlocked = false
+    /// The user's own hand shape.
+    public var template: HandTemplate?
+    private var taughtSince: (point: HandPoint, since: Double)?
+    private var taughtDone = false
+
     public init() {}
 
     public mutating func feed(_ pose: HandPose?, now: Double, speaking: Bool = false) -> [Event] {
         guard let pose, pose.palm >= Self.minimumPalm, let center = pose.center else {
             still = nil
             fistSince = nil
+            if now - lastSeen > 0.4 { path = []; sweepBlocked = false; taughtSince = nil; taughtDone = false }
             if now - lastSeen > Self.lostAfter {
                 needsRelease = false
                 if isOpen { return close(release: false) }
@@ -149,7 +164,43 @@ public struct AirDeckRecognizer {
         lastSeen = now
         let shape = pose.shape
         if isListing { return browse(shape, center, pose.palm, now) }
+        if !isOpen, !speaking {
+            if let hit = taught(pose, center, now) { return hit }
+            if presenting { return sweep(shape, center, pose.palm, now) }
+        }
         return isOpen ? track(shape, center, pose.palm, now) : wait(shape, center, pose.palm, now, speaking)
+    }
+
+    /// The taught shape, held still for 0.6 seconds, fires once until the hand changes shape.
+    private mutating func taught(_ pose: HandPose, _ center: HandPoint, _ now: Double) -> [Event]? {
+        guard let template, template.matches(pose) else { taughtSince = nil; taughtDone = false; return nil }
+        guard !taughtDone else { return [] }
+        guard let begun = taughtSince, begun.point.distance(center) <= pose.palm * Self.stillness else { taughtSince = (center, now); return [] }
+        guard now - begun.since >= 0.6 else { return [] }
+        taughtDone = true
+        return [.taught]
+    }
+
+    /// An open hand that crosses 1.6 palm lengths sideways within 0.7 seconds. The way back does not count:
+    /// the hand has to rest, close or leave the picture first.
+    private mutating func sweep(_ shape: HandPose.Shape, _ center: HandPoint, _ palm: Double, _ now: Double) -> [Event] {
+        guard shape != .fist, shape != .two, shape == .open || !path.isEmpty else { path = []; if shape == .fist { sweepBlocked = false }; return [] }
+        path.append((center, now))
+        path.removeAll { now - $0.at > 0.7 }
+        if sweepBlocked {
+            guard let old = path.first, now - old.at >= 0.45, path.allSatisfy({ $0.point.distance(center) < palm * 0.35 }) else { return [] }
+            sweepBlocked = false
+            path = [(center, now)]
+            return []
+        }
+        for old in path {
+            let dx = center.x - old.point.x, dy = center.y - old.point.y
+            guard abs(dx) >= palm * 1.6, abs(dy) < abs(dx) * 0.5 else { continue }
+            path = []
+            sweepBlocked = true
+            return [.swiped(next: dx > 0)]
+        }
+        return []
     }
 
     private mutating func wait(_ shape: HandPose.Shape, _ center: HandPoint, _ palm: Double, _ now: Double, _ speaking: Bool) -> [Event] {

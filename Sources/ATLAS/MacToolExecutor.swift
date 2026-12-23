@@ -478,6 +478,18 @@ final class MacToolExecutor: ToolExecutor, SessionContext, MusicAccessStatus, Me
 
     // MARK: Timer
 
+    /// Turns a slide in Keynote or PowerPoint, whichever is running (the front one if both are).
+    func slide(next: Bool) -> ToolOutcome {
+        let running = NSWorkspace.shared.runningApplications.filter { SlideCommand.script(bundle: $0.bundleIdentifier ?? "", next: next) != nil }
+        guard let app = running.first(where: \.isActive) ?? running.first, let id = app.bundleIdentifier, let script = SlideCommand.script(bundle: id, next: next) else {
+            return .error("Açık bir Keynote ya da PowerPoint sunumu yok.")
+        }
+        switch appleScript(script, app: app.localizedName ?? "sunum") {
+        case .success: return .ok(next ? "Sonraki slayt." : "Önceki slayt.")
+        case .failure: return .error("Slaytı değiştiremedim. Sunumun oynatılıyor olması ve Otomasyon izninin açık olması gerekir.")
+        }
+    }
+
     private func startTimer(_ input: JSONValue) -> ToolOutcome {
         guard let minutes = ToolArgs.int(input, "dakika", range: 1...1440) else { return .error("Süre 1 dakika ile 24 saat arasında olmalı.") }
         return .ok(day.startTimer(seconds: minutes * 60, label: ToolArgs.string(input, "etiket")))
