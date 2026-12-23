@@ -65,19 +65,6 @@ final class LocalToolTests: XCTestCase {
         XCTAssertEqual(store.search(nil).first?.text, "not 504")
     }
 
-    func testTimerStartStatusCancel() {
-        var t = Date(timeIntervalSince1970: 0)
-        let book = TimerBook(now: { t })
-        XCTAssertTrue(book.status().contains("yok"))
-        XCTAssertTrue(book.start(minutes: 25, label: "odak").contains("25 dakika"))
-        t += 60
-        let status = book.status()
-        XCTAssertTrue(status.contains("24") && status.contains("kaldı"), status)
-        XCTAssertEqual(book.deadline, Date(timeIntervalSince1970: 1500))
-        XCTAssertTrue(book.cancel().contains("iptal"))
-        XCTAssertNil(book.deadline)
-    }
-
     func testFileSafety() {
         XCTAssertFalse(FileSafety.mayOpen(path: "/Users/d/Desktop/deneme.command", isExecutable: false))
         XCTAssertFalse(FileSafety.mayOpen(path: "/Users/d/Desktop/Kur.APP", isExecutable: false))

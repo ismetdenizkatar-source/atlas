@@ -99,7 +99,7 @@ public enum VideoAction: Equatable {
     private static let numbers: [String: Double] = ["bir": 1, "iki": 2, "üç": 3, "dört": 4, "beş": 5, "altı": 6, "yedi": 7, "sekiz": 8, "dokuz": 9,
         "on": 10, "yirmi": 20, "otuz": 30, "kırk": 40, "elli": 50, "altmış": 60, "doksan": 90, "yarım": 0.5, "buçuk": 0.5, "normal": 1]
 
-    private static func number(_ text: String) -> Double? {
+    static func number(_ text: String) -> Double? {
         if let value = Double(text.replacingOccurrences(of: ",", with: ".")) { return value }
         let words = text.split(separator: " ").map(String.init)
         guard !words.isEmpty else { return nil }

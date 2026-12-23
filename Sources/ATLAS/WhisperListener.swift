@@ -386,6 +386,9 @@ final class WhisperListener: Listener {
         finish([])
     }
 
+    /// ATLAS says something on its own (alarm, reminder): do not take its voice for a call.
+    func mute(_ on: Bool) { suppressTailUntil = ProcessInfo.processInfo.systemUptime + (on ? 60 : 0.35) }
+
     func stop() {
         injected = nil
         generation += 1

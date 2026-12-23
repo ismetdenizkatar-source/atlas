@@ -8,7 +8,7 @@ final class VoiceOrb: NSView {
     var compact = false { didSet { label.isHidden = compact } }
     /// A normal label. It used to be drawn as text on every animation frame, and that drawing crashed the app (23 December 2026).
     private let label: NSTextField = {
-        let field = NSTextField(labelWithString: "A T L A S    /    M 8")
+        let field = NSTextField(labelWithString: "A T L A S    /    M 9")
         field.font = .monospacedSystemFont(ofSize: 10, weight: .medium)
         field.alignment = .center
         field.setAccessibilityElement(false)

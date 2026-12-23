@@ -19,6 +19,13 @@ final class AgendaStore {
         return (try? await store.requestAccess(to: type)) ?? false
     }
 
+    /// True when the calendar can be read without asking the user now.
+    var mayReadEvents: Bool {
+        let status = EKEventStore.authorizationStatus(for: .event)
+        if #available(macOS 14.0, *) { return status == .fullAccess }
+        return status == .authorized
+    }
+
     func events(from start: Date, to end: Date) async -> [AgendaEvent]? {
         guard await access(.event) else { return nil }
         let predicate = store.predicateForEvents(withStart: start, end: end, calendars: nil)
