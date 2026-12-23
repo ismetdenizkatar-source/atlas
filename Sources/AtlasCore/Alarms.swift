@@ -176,10 +176,10 @@ public enum DayCommand: Equatable {
             return .alarm(hour: hour, minute: minute, daily: !g[0].isEmpty)
         }
         // A routine runs by its name: "çalışma modu", "çalışma modunu başlat".
-        let spoken = q.replacingOccurrences(of: #"(?:nu|na|unu|u|a|ını|ı|i|ü)? (?:başlat|aç|geç|çalıştır|rutinini başlat|rutinini çalıştır)$"#, with: "", options: .regularExpression)
         for name in routines {
             let key = SpeechText.collapse(name.lowercased(with: Locale(identifier: "tr_TR")))
-            if q == key || spoken == key || q == key + " rutini" { return .routine(name) }
+            let ending = #"(?:['’]?(?:y|n)?[aeıiuü]|n[uüıi])?(?: rutini(?:ni)?)?(?: (?:başlat|aç|geç|çalıştır))?"#
+            if match(NSRegularExpression.escapedPattern(for: key) + ending, q) != nil { return .routine(name) }
         }
         return nil
     }

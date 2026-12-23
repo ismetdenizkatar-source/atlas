@@ -110,7 +110,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     @objc private func didWake() {
         day.check()
-        scheduleBriefingCheck(after: 10) }
+        scheduleBriefingCheck(after: 10)
+    }
 
     /// The automatic morning briefing: once a day between 05:00 and 12:00, if switched on in Ayarlar.
     private func scheduleBriefingCheck(after seconds: Double) {

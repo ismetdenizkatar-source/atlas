@@ -129,7 +129,7 @@ final class DayCenter {
         case .timerStatus: return alarms.status()
         case .cancelTimers: return cancel(.timer, label: nil)
         case .cancelAlarms: return cancel(.alarm, label: nil)
-        case .stopRinging: return stopRinging() ? "Tamam, susturdum." : cancel(.alarm, label: nil)
+        case .stopRinging: return stopRinging() ? "Tamam, susturdum." : "Çalan bir alarm yok. Kurulu alarmı silmek için “alarmı iptal et” de."
         case .note(let note):
             if chat.conversation?.privateMode == true { return "Gizli konuşmadayız, not almadım." }
             return await tools.run("not_al", input: ["metin": .string(note)]).text
