@@ -1,0 +1,17 @@
+name: snap
+on: { push: { branches: [gecici-goruntu] } }
+jobs:
+  snap:
+    runs-on: macos-15-intel
+    timeout-minutes: 15
+    permissions: { contents: write }
+    steps:
+      - uses: actions/checkout@v4
+      - run: swift build -c release
+      - run: |
+          mkdir -p shots
+          ATLAS_SNAPSHOT="$PWD/shots" "$(swift build -c release --show-bin-path)/ATLAS" & pid=$!
+          for i in $(seq 100); do kill -0 $pid 2>/dev/null || break; sleep 1; done; kill $pid 2>/dev/null || true
+          swift test --filter LiveProbeTests 2>&1 | grep PROBE > shots/probe.txt || true
+          git checkout --orphan gecici-cikti && git rm -rfq --cached . && git add -f shots
+          git -c user.name=ci -c user.email=ci@example.invalid commit -qm "geçici görüntüler" && git push -qf origin gecici-cikti
