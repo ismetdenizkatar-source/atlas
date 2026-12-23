@@ -86,7 +86,7 @@ public struct BargeInDetector {
             if hits.count > 8 { hits.removeFirst() }
             if !hit, own > 0.01 {
                 let ratio = level / own
-                coupling = gain + (ratio < gain ? (max(ratio, gain * 0.5) - gain) * 0.004 : (ratio - gain) * 0.15)
+                coupling = gain + (ratio < gain ? (max(ratio, gain * 0.5) - gain) * 0.0015 : (ratio - gain) * 0.15)
             }
             guard hits.filter({ $0 }).count >= 5, time >= coolUntil else { return .none }
             // The Mac voice cannot be turned down, so there is nothing to test: let the transcript decide.
@@ -98,9 +98,9 @@ public struct BargeInDetector {
             if level > max((coupling ?? 1) * own * ducked * 2.2, noise * 3, 0.004) { external += 1 }
             if external >= 6 { enter(.hearing); return .none }
             guard tested >= 20 else { return .none }
-            coupling = coupling.map { $0 * 1.25 }
+            coupling = coupling.map { $0 * 1.4 }
             enter(.watching)
-            coolUntil = time + 0.8
+            coolUntil = time + 1.5
             return .restore
         case .hearing:
             let echo = (coupling ?? 1) * own * (playing == nil ? 1.25 : ducked * 1.8)

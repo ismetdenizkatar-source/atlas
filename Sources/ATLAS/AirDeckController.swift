@@ -85,6 +85,11 @@ final class AirDeckController {
     private var recognizer = AirDeckRecognizer()
     private let ring = AirDeckRing()
     private var working = false
+    /// First page of the list, and what choosing a row does: another page, or nil when something started playing.
+    var firstPage: (() -> DeckPage?)?
+    var choose: ((DeckPage, Int) async -> DeckPage?)?
+    private let listPanel = AirDeckListPanel()
+    private var pages: [DeckPage] = []
     private var epoch = 0
 
     init(settings: Settings) { self.settings = settings }
@@ -110,7 +115,7 @@ final class AirDeckController {
         camera.start { [weak self] ok in
             Task { @MainActor in
                 guard let self, self.epoch == current else { return }
-                self.status = ok ? "açık ✓ Kameraya açık avucunu göster" : "kamera açılamadı"
+                self.status = ok ? "açık ✓ Açık avuç: panel, iki parmak: şarkı listesi" : "kamera açılamadı"
                 if !ok { self.camera = nil }
             }
         }
@@ -122,6 +127,7 @@ final class AirDeckController {
         camera = nil
         recognizer = AirDeckRecognizer()
         ring.hide()
+        closeList()
         status = "kapalı"
     }
 
@@ -139,11 +145,58 @@ final class AirDeckController {
                 let action = settings.airDeckAction(slot)
                 if action.repeats { run(action) }
             case .closed: ring.hide()
+            case .listOpened: openList()
+            case .listMoved(let step):
+                guard !pages.isEmpty, !working else { continue }
+                pages[pages.count - 1].list.move(step)
+                listPanel.show(pages[pages.count - 1].list)
+            case .listSelected: selectRow()
+            case .listBack:
+                guard !working else { continue }
+                if pages.count > 1 {
+                    pages.removeLast()
+                    listPanel.show(pages[pages.count - 1].list)
+                } else { closeList() }
+            case .listClosed: closeList()
             }
         }
     }
 
+    private func openList() {
+        ring.hide()
+        guard let page = firstPage?() else { recognizer.endList(); return }
+        pages = [page]
+        listPanel.show(page.list)
+    }
+
+    private func closeList() {
+        if recognizer.isListing { recognizer.endList() }
+        pages = []
+        listPanel.hide()
+    }
+
+    private func selectRow() {
+        guard let page = pages.last, page.list.rows.indices.contains(page.list.index), !working else { return }
+        working = true
+        listPanel.show(page.list, busy: true)
+        let current = epoch
+        Task {
+            let next = await choose?(page, page.list.index)
+            working = false
+            guard epoch == current, recognizer.isListing else { return }
+            if let next {
+                pages.append(next)
+                listPanel.show(next.list)
+            } else { closeList() }
+        }
+    }
+
     private func run(_ action: AirDeckAction) {
+        if action == .list {
+            _ = recognizer.openList(now: ProcessInfo.processInfo.systemUptime)
+            openList()
+            return
+        }
         guard action != .nothing, !working else { return }
         if action == .silence { silence?(); return }
         working = true
@@ -152,6 +205,83 @@ final class AirDeckController {
             working = false
         }
     }
+}
+
+struct DeckPage {
+    enum Kind { case playlists(recent: Bool), recent, tracks(String), options([SongOption]) }
+    let kind: Kind
+    var list: DeckList
+}
+
+/// The scrolling list. Plain labels, changed only when the marked row changes.
+@MainActor
+final class AirDeckListPanel {
+    private var panel: NSPanel?
+    private let title = NSTextField(labelWithString: "")
+    private let hint = NSTextField(labelWithString: "")
+    private var rows: [NSTextField] = []
+    private var bars: [NSView] = []
+    private static let size = NSSize(width: 460, height: 372)
+    var window: NSWindow? { panel }
+
+    private func build() -> NSPanel {
+        let panel = NSPanel(contentRect: NSRect(origin: .zero, size: Self.size), styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        panel.level = .statusBar
+        panel.isOpaque = false
+        panel.backgroundColor = .clear
+        panel.ignoresMouseEvents = true
+        panel.hidesOnDeactivate = false
+        panel.isReleasedWhenClosed = false
+        panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
+        let back = NSView(frame: NSRect(origin: .zero, size: Self.size))
+        back.wantsLayer = true
+        back.layer?.cornerRadius = 18
+        back.layer?.backgroundColor = NSColor(calibratedRed: 0.05, green: 0.07, blue: 0.055, alpha: 0.94).cgColor
+        title.frame = NSRect(x: 24, y: Self.size.height - 40, width: Self.size.width - 48, height: 22)
+        title.font = .boldSystemFont(ofSize: 15)
+        title.textColor = NSColor(calibratedRed: 0.78, green: 0.98, blue: 0.48, alpha: 1)
+        back.addSubview(title)
+        for i in 0..<DeckList.visible {
+            let y = Self.size.height - 84 - CGFloat(i) * 38
+            let bar = NSView(frame: NSRect(x: 14, y: y, width: Self.size.width - 28, height: 34))
+            bar.wantsLayer = true
+            bar.layer?.cornerRadius = 9
+            let label = NSTextField(labelWithString: "")
+            label.frame = NSRect(x: 12, y: 7, width: bar.frame.width - 24, height: 20)
+            label.font = .systemFont(ofSize: 15, weight: .medium)
+            label.lineBreakMode = .byTruncatingTail
+            bar.addSubview(label)
+            back.addSubview(bar)
+            bars.append(bar)
+            rows.append(label)
+        }
+        hint.frame = NSRect(x: 24, y: 14, width: Self.size.width - 48, height: 18)
+        hint.font = .systemFont(ofSize: 12)
+        hint.textColor = .lightGray
+        back.addSubview(hint)
+        panel.contentView = back
+        return panel
+    }
+
+    func show(_ list: DeckList, busy: Bool = false) {
+        if panel == nil { panel = build() }
+        title.stringValue = list.title + (list.rows.count > DeckList.visible ? "  (\(list.index + 1)/\(list.rows.count))" : "")
+        hint.stringValue = busy ? "Açılıyor…" : "Aşağı / yukarı: kaydır   ·   Yumruk: seç   ·   Sola: geri"
+        let window = Array(list.window)
+        for i in rows.indices {
+            let row = window.indices.contains(i) ? window[i] : nil
+            let marked = row == list.index
+            rows[i].stringValue = row.map { list.rows[$0] } ?? ""
+            rows[i].textColor = marked ? .black : .white
+            bars[i].layer?.backgroundColor = marked ? NSColor(calibratedRed: 0.78, green: 0.98, blue: 0.48, alpha: 1).cgColor : NSColor.clear.cgColor
+        }
+        if let screen = NSScreen.main?.visibleFrame, panel?.isVisible != true {
+            panel?.setFrameOrigin(NSPoint(x: screen.midX - Self.size.width / 2, y: screen.midY - Self.size.height / 2))
+            panel?.orderFrontRegardless()
+        }
+    }
+
+    func hide() { panel?.orderOut(nil) }
 }
 
 /// The round panel. It never takes focus or clicks.

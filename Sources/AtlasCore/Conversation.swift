@@ -21,6 +21,12 @@ public final class Conversation {
     public nonisolated static let toolLimitMessage = "Bu istekte araç sınırına ulaşıldı."
 
     private var lastFragment: (text: String, date: Date)?
+    /// Songs ATLAS just asked about, so the AirDeck list can offer them.
+    public var openSongOptions: [SongOption] {
+        guard let pendingSongs, Date().timeIntervalSince(pendingSongs.date) < 90 else { return [] }
+        return pendingSongs.options
+    }
+    public func clearSongOptions() { pendingSongs = nil }
     private var pendingSongs: (options: [SongOption], date: Date)?
     private var pendingArtist: (name: String, date: Date)?
     private var digest = ""

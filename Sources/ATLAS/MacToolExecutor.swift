@@ -217,7 +217,12 @@ final class MacToolExecutor: ToolExecutor, SessionContext, MusicAccessStatus, Me
             return .error("Baştan oynatma doğrulanamadı.")
         case "cal":
             if let playlist = ToolArgs.string(input, "playlist") {
-                return playPlaylist(playlist, nowPlaying: nowPlaying)
+                let result = playPlaylist(playlist, nowPlaying: nowPlaying)
+                // A name that is no playlist may be a song.
+                guard result.isError, case .success(let text) = playlistNames(),
+                      PlaylistMatcher.find(playlist, in: text.split(whereSeparator: \.isNewline).map(String.init)) == .missing,
+                      !WakeWord.mentionsPlaylist(playlist) else { return result }
+                return await playQuery(M6.cleanSong(playlist), nowPlaying: nowPlaying)
             }
             if let query = ToolArgs.string(input, "sorgu") {
                 return await playQuery(M6.cleanSong(query), nowPlaying: nowPlaying)
@@ -302,6 +307,55 @@ final class MacToolExecutor: ToolExecutor, SessionContext, MusicAccessStatus, Me
         switch appleScript(script, app: "Müzik") {
         case .success(let track) where !track.isEmpty: return .ok("\"\(name)\" playlist'i çalıyor: \(track)")
         case .success: return .error("\"\(name)\" playlist'i bulundu ama çalmaya başladığını doğrulayamadım; boş olabilir.")
+        case .failure(let message): return .error(message)
+        }
+    }
+
+    // MARK: AirDeck list
+
+    func deckPlaylists() -> [String] {
+        guard case .success(let text) = playlistNames() else { return [] }
+        return text.split(whereSeparator: \.isNewline).map(String.init)
+    }
+
+    /// Track names of a playlist, at most 300, in playing order.
+    func deckTracks(_ playlist: String) -> [String] {
+        let script = """
+        tell application "Music"
+        set wanted to first playlist whose name is \(ToolArgs.appleScriptString(playlist))
+        set total to count of tracks of wanted
+        if total is 0 then return ""
+        if total > 300 then set total to 300
+        set titles to name of tracks 1 thru total of wanted
+        set artists to artist of tracks 1 thru total of wanted
+        set out to {}
+        repeat with i from 1 to total
+        set end of out to (item i of titles) & " — " & (item i of artists)
+        end repeat
+        set AppleScript's text item delimiters to linefeed
+        return out as text
+        end tell
+        """
+        guard case .success(let text) = appleScript(script, app: "Müzik") else { return [] }
+        return text.split(whereSeparator: \.isNewline).map(String.init)
+    }
+
+    /// Plays a playlist from the start, shuffled, or from one track, and reports only what Music confirms.
+    func deckPlay(_ playlist: String, track: Int?, shuffle: Bool) -> ToolOutcome {
+        let start = track.map { "play track \($0) of wanted" } ?? "play wanted"
+        let script = """
+        tell application "Music"
+        set wanted to first playlist whose name is \(ToolArgs.appleScriptString(playlist))
+        set shuffle enabled to \(shuffle)
+        \(start)
+        delay 0.8
+        if player state is not playing then return ""
+        return (name of current track) & " — " & (artist of current track)
+        end tell
+        """
+        switch appleScript(script, app: "Müzik") {
+        case .success(let now) where !now.isEmpty: return .ok("Çalıyor: \(now)")
+        case .success: return .error("“\(playlist)” açıldı ama çalmaya başladığını doğrulayamadım.")
         case .failure(let message): return .error(message)
         }
     }
@@ -686,6 +740,18 @@ extension MacToolExecutor {
         let opened = ProcessInfo.processInfo.systemUptime
         var result = await lookup
         guard !Task.isCancelled, !cancelled else { return denied() }
+        if result == .missing || result == .unknown {
+            for variant in M6.songVariants(query) {
+                let other = await M6.appleCatalog(variant.query)
+                guard !Task.isCancelled, !cancelled else { return denied() }
+                switch other {
+                case .track(let title, let artist, _): result = variant.sure ? other : .choices([SongOption(title: title, artist: artist)])
+                case .choices: result = other
+                case .missing, .unknown: continue
+                }
+                break
+            }
+        }
         if case .choices(let options) = result, let option = familiarOption(options),
            case .track(let title, let artist, let url) = await M6.appleCatalog(option.query),
            M6.playingMatches(title: title, artist: artist, reported: option.title + " — " + option.artist) {

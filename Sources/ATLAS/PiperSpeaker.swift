@@ -37,6 +37,18 @@ final class PiperSpeaker: NSObject, Speaker, AVAudioPlayerDelegate {
     }
     private var baseVolume: Float { Float(settings.speechVolume) * settings.voiceMode.volumeFactor }
     private var ducked = false
+    /// The last two recordings and when they started, on the clock the microphone uses.
+    private var plays: [(reference: PlaybackReference, start: TimeInterval, end: TimeInterval)] = []
+    static var hostNow: TimeInterval { AVAudioTime.seconds(forHostTime: mach_absolute_time()) }
+
+    /// What ATLAS played while `count` microphone samples starting at `time` were recorded; nil for the Mac voice.
+    func played(at time: TimeInterval, count: Int) -> [Float]? {
+        guard !macVoice else { return nil }
+        let gain = baseVolume * (ducked ? BargeInDetector.duckedVolume : 1)
+        // 30 ms ahead, so a small clock difference never puts the echo before its cause.
+        guard let play = plays.last(where: { time + 0.03 >= $0.start }), time < play.end + 0.03 else { return [Float](repeating: 0, count: count) }
+        return play.reference.block(at: time + 0.03 - play.start, count: count, gain: gain)
+    }
 
     /// Lowers ATLAS's voice while it checks whether the user is talking.
     func duck(_ on: Bool) {
@@ -142,7 +154,6 @@ final class PiperSpeaker: NSObject, Speaker, AVAudioPlayerDelegate {
     func stop() {
         generation &+= 1
         stopped = true
-        ducked = false
         player?.volume = 0
         player?.stop()
         next?.cancel()
@@ -239,7 +250,12 @@ final class PiperSpeaker: NSObject, Speaker, AVAudioPlayerDelegate {
         player.delegate = self
         return await withCheckedContinuation { continuation in
             playContinuation = continuation
-            guard player.play() else { resumePlay(false); return }
+            // A fixed start time tells the echo canceller exactly when each sample leaves the speaker.
+            guard player.play(atTime: player.deviceCurrentTime + 0.02) else { resumePlay(false); return }
+            if let reference {
+                let start = Self.hostNow + 0.02
+                plays = plays.suffix(1) + [(reference, start, start + player.duration)]
+            }
             if greeting { onGreetingStart?() }
             let limit = UInt64((player.duration + 1) * 1_000_000_000)
             watchdog = Task { [weak self, weak player] in
@@ -253,6 +269,7 @@ final class PiperSpeaker: NSObject, Speaker, AVAudioPlayerDelegate {
     private func resumePlay(_ success: Bool) {
         watchdog?.cancel()
         watchdog = nil
+        if let last = plays.indices.last { plays[last].end = min(plays[last].end, Self.hostNow) }
         if let player, let reference {
             tail = (reference.level(at: success ? player.duration : player.currentTime) * Double(baseVolume), ProcessInfo.processInfo.systemUptime + 0.36)
         }

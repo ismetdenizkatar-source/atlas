@@ -50,6 +50,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         airDeck.isSpeaking = { [weak self] in self?.voice.isSpeaking ?? false }
         airDeck.silence = { [weak self] in self?.voice.silence() }
         airDeck.perform = { [weak self] action in await self?.airDeckAction(action) }
+        airDeck.firstPage = { [weak self] in self?.firstDeckPage() }
+        airDeck.choose = { [weak self] page, row in await self?.chooseDeckRow(page, row) }
         airDeck.onStatus = { [weak self] text in self?.settingsWindow.showAirDeck(text) }
         settingsWindow.preferences = tools.memory
         settingsWindow.voice = voice
@@ -278,6 +280,47 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         settingsWindow.refresh()
     }
 
+    /// Songs ATLAS just asked about come first; otherwise the playlists.
+    private func firstDeckPage() -> DeckPage? {
+        guard chat.conversation?.isWaiting != true else { return nil }
+        let options = chat.conversation?.openSongOptions ?? []
+        if !options.isEmpty {
+            return DeckPage(kind: .options(options), list: DeckList(title: "Hangisini çalayım?", rows: options.map { $0.artist + " – " + $0.title }))
+        }
+        let names = tools.deckPlaylists()
+        let recent = !tools.memory.favorites.isEmpty
+        guard recent || !names.isEmpty else {
+            chat.append("BİLGİ", "AirDeck: Müzik uygulamasından playlist okuyamadım. Ayarlar → İzinler'den Otomasyon iznine bak.")
+            return nil
+        }
+        return DeckPage(kind: .playlists(recent: recent), list: DeckList(title: "Playlist'lerin", rows: (recent ? ["🕘 Son çaldıkların"] : []) + names))
+    }
+
+    private func chooseDeckRow(_ page: DeckPage, _ row: Int) async -> DeckPage? {
+        guard chat.conversation?.isWaiting != true else { return nil }
+        let name = page.list.rows[row]
+        var result: ToolOutcome
+        switch page.kind {
+        case .playlists(let recent):
+            if recent, row == 0 { return DeckPage(kind: .recent, list: DeckList(title: "Son çaldıkların", rows: tools.memory.favorites)) }
+            return DeckPage(kind: .tracks(name), list: DeckList(title: name, rows: ["▶︎ Baştan çal", "🔀 Karışık çal"] + tools.deckTracks(name)))
+        case .tracks(let playlist):
+            result = tools.deckPlay(playlist, track: row < 2 ? nil : row - 1, shuffle: row == 1)
+        case .recent:
+            tools.beginTurn()
+            result = await tools.run("muzik", input: ["islem": "cal", "sorgu": .string(name.replacingOccurrences(of: " — ", with: " "))])
+            tools.endTurn()
+        case .options(let songs):
+            chat.conversation?.clearSongOptions()
+            tools.beginTurn()
+            result = await tools.run("muzik", input: ["islem": "cal", "sorgu": .string(songs[row].query)])
+            tools.endTurn()
+        }
+        voice.refreshStatus()
+        chat.append("BİLGİ", "AirDeck: " + result.text)
+        return nil
+    }
+
     private func airDeckAction(_ action: AirDeckAction) async {
         if action == .talk { voice.toggleTalk(); return }
         // The tools belong to the running request; a gesture must not mix into it.
@@ -291,7 +334,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         case .previous: result = tools.videoActive ? await tools.run("brave", input: ["islem": "bastan"]) : await tools.run("muzik", input: ["islem": "onceki"])
         case .louder: result = await tools.run("ses_duzeyi", input: ["degisim": 6])
         case .quieter: result = await tools.run("ses_duzeyi", input: ["degisim": -6])
-        case .silence, .talk, .nothing: return
+        case .silence, .talk, .list, .nothing: return
         }
         voice.refreshStatus()
         if result.isError { chat.append("BİLGİ", "AirDeck: " + result.text) }

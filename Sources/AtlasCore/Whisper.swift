@@ -427,6 +427,7 @@ public struct MicrophoneHealth {
 public struct PlaybackReference {
     private let samples: [Float]
     let envelope: [Float] // one value per 20 ms
+    let full: [Float] // 16 kHz, for the echo canceller
     private static let rate = 4000
 
     public init?(wav: Data) {
@@ -464,6 +465,12 @@ public struct PlaybackReference {
                 }
                 samples = Array(repeating: 0, count: 320) + reduced
                 envelope = Self.makeEnvelope(reduced[...])
+                func sample(_ i: Int) -> Float { Float(Int16(truncatingIfNeeded: u16(offset + min(i, count - 1) * 2))) / 32768 }
+                let ratio = Double(sampleRate) / 16_000
+                full = (0..<Int(Double(count) / ratio)).map { i in
+                    let place = Double(i) * ratio, base = Int(place), part = Float(place - Double(base))
+                    return sample(base) * (1 - part) + sample(base + 1) * part
+                }
                 return
             }
             offset += length + (length & 1)

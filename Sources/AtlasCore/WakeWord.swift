@@ -44,6 +44,12 @@ public enum WakeWord {
             || q == "bekle" || q == "dur bir"
     }
 
+    /// The user said "playlist" or an emoji, so the name cannot be a song.
+    public static func mentionsPlaylist(_ text: String) -> Bool {
+        let q = fold(text)
+        return ["playlist", "liste", "emoji"].contains { q.contains($0) }
+    }
+
     static func fold(_ s: String) -> String {
         let lowered = s.lowercased(with: Locale(identifier: "tr_TR"))
         let stripped = lowered.replacingOccurrences(of: #"[.,!?…;:]"#, with: " ", options: .regularExpression)
