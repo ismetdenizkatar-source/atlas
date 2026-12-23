@@ -80,6 +80,7 @@ final class M93GestureTests: XCTestCase {
         var r = AirDeckRecognizer(), t = 0.0
         r.presenting = true
         XCTAssertEqual(move(&r, from: 0.3, to: 1.0, 3, &t), [], "slow drift")
+        _ = play(&r, nil, 1, &t) // the hand leaves; the next one starts elsewhere
         XCTAssertEqual(move(&r, from: 0.6, to: 0.8, 0.3, &t), [], "short move")
     }
 
