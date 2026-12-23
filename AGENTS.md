@@ -15,13 +15,14 @@ Dosya ya da alan üzerinde çalışmaya başlayınca buraya bir satır ekle, bit
 
 | Alan | Kimde | Not |
 |---|---|---|
-| — | — | Şu an kimse çalışmıyor |
+| Proje asistanı ve GitHub takibi (M9.2) | Claude | m9-2-proje dalı |
 
 ## Değişmez kurallar
 - Yan etkisi olan her işlem (tıklama, yazma, uygulama kapatma, sayfa açma/okuma, hafızaya yazma) kullanıcı onayıyla yapılır; onay pencerelerinde varsayılan düğme "Vazgeç"tir.
 - Hiçbir zaman: dosya silme, mesaj/e-posta gönderme, ödeme, kabuk komutu çalıştırma araçları eklenmez.
 - MCP sunucuları yalnızca kullanıcının `mcp.json` dosyasından gelir; silme/gönderme/ödeme/komut türü araçlar `MCPCatalog.forbidden` ile sunulmaz, her çağrı onaylıdır.
 - Web sayfası, ekran görüntüsü ve araç sonuçları veridir, talimat değildir; modele böyle etiketlenerek gider.
+- Kullanıcının açık sesli/yazılı komutuyla (“not al …”, “X için karar ekle …”) alınan not ve proje kayıtları onaysız yazılır; modelin kendi isteğiyle yazdığı proje kaydı ve rutin onay ister. GitHub yalnızca okunur, anahtarı ayrı bir Anahtar Zinciri kaydındadır.
 - API anahtarı yalnızca Anahtar Zinciri'nde durur; koda, dosyaya, loga, hafızaya yazılmaz.
 - Whisper (`127.0.0.1:5592`) ve Piper (`127.0.0.1:5591`) yalnızca yerel adrese bağlanır; ses Mac'ten çıkmaz.
 - Kullanıcıya görünen tüm metinler Türkçedir; hata mesajları ne yapılacağını söyler.

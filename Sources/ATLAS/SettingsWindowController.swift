@@ -37,6 +37,10 @@ final class SettingsWindowController: NSWindowController, NSTableViewDataSource,
     private var slotPopups: [AirDeckSlot: NSPopUpButton] = [:]
     private let eventPopup = NSPopUpButton()
     private let quietCheckbox = NSButton(checkboxWithTitle: "23.00–08.00 arasında yalnızca yazıyla hatırlat", target: nil, action: nil)
+    private let githubField = NSSecureTextField()
+    private let githubLabel = NSTextField(wrappingLabelWithString: "")
+    private let buildsCheckbox = NSButton(checkboxWithTitle: "Ana daldaki bir derleme bozulursa haber ver", target: nil, action: nil)
+    var projects: ProjectCenter? { didSet { githubLabel.stringValue = ProjectCenter.keyStore.read() == nil ? "Anahtar yok: yalnızca herkese açık depolar okunur." : "Anahtar kayıtlı ✓" } }
     var onEventReminder: (() -> Void)?
     private let permissionLabel = NSTextField(wrappingLabelWithString: "")
     private let healthLabel = NSTextField(wrappingLabelWithString: "")
@@ -186,7 +190,7 @@ final class SettingsWindowController: NSWindowController, NSTableViewDataSource,
 
         eventPopup.addItems(withTitles: Settings.eventLeadChoices.map { $0 == 0 ? "Kapalı" : "\($0) dakika önce" })
         secondsPopup.addItems(withTitles: Self.secondChoices.map { "\($0) saniye" })
-        for control in [secondsPopup, onlyMeCheckbox, guestCheckbox, orbCheckbox, musicCheckbox, airDeckCheckbox, eventPopup, quietCheckbox] as [NSControl] {
+        for control in [secondsPopup, onlyMeCheckbox, guestCheckbox, orbCheckbox, musicCheckbox, airDeckCheckbox, eventPopup, quietCheckbox, buildsCheckbox] as [NSControl] {
             control.target = self
             control.action = #selector(extrasChanged)
         }
@@ -204,7 +208,8 @@ final class SettingsWindowController: NSWindowController, NSTableViewDataSource,
             self.refreshSpeaker()
             if ok { self.onListenChanged?() } else { self.speakerLabel.stringValue = "Kurulum tamamlanamadı. Son mesaj: \(last)" }
         }
-        for small in [airDeckLabel, speakerLabel, permissionLabel, updateLabel] {
+        githubField.placeholderString = "github_pat_…"
+        for small in [githubLabel, airDeckLabel, speakerLabel, permissionLabel, updateLabel] {
             small.font = .systemFont(ofSize: 12)
             small.textColor = .secondaryLabelColor
         }
@@ -243,7 +248,12 @@ final class SettingsWindowController: NSWindowController, NSTableViewDataSource,
             .personality: [label("Konuşma biçimi"), modeRow,
                            note("Minimal: yalnızca sonuç. Dengeli: kısa ve doğal. Ayrıntılı: gerekçeli. Sessiz: yalnızca yazı. Gece: kısa ve alçak sesle. Uzun cevabın tamamı her zaman ekrandadır; kalanını duymak için “devamını oku” de.")],
             .memory: [label("Hafıza"), button("Hafıza Merkezini Aç…", #selector(openMemoryCenter)),
-                      note("Kayıtları görür, düzenler, siler; hafızayı kapatabilir ya da gizli konuşma başlatabilirsin.")],
+                      note("Kayıtları görür, düzenler, siler; hafızayı kapatabilir ya da gizli konuşma başlatabilirsin."),
+                      label("Projeler"), button("Projeleri Aç…", #selector(openProjects)),
+                      note("“Gridiron'da nerede kalmıştım?”, “Crownless için karar ekle: …”, “Son derleme geçti mi?” diyebilirsin."),
+                      label("GitHub (isteğe bağlı)"), githubField,
+                      row([button("Anahtarı Kaydet", #selector(saveGitHub)), button("Kaldır", #selector(removeGitHub)), button("Anahtar oluştur", #selector(openGitHub))]), githubLabel, buildsCheckbox,
+                      note("Özel depolar için: sayfada depolarını seç; Repository permissions altında yalnızca Actions ve Contents için “Read-only” ver. ATLAS depoya hiçbir şey yazmaz. Anahtar yalnızca Anahtar Zinciri'nde durur.")],
             .learning: [label("Sözlük ve öğrenme"), button("Sözlüğü Aç…", #selector(openDictionaryCenter)),
                         note("Bir düzeltme iki kez görülmeden kural olmaz. Yanlış öğrenilen satırı silmen yeterli.")],
             .media: [label("Müzik"), musicCheckbox,
@@ -252,7 +262,7 @@ final class SettingsWindowController: NSWindowController, NSTableViewDataSource,
                      label("AirDeck: el hareketleri"), airDeckCheckbox, airDeckLabel,
                      note("Açık avucunu kameraya bir saniyeye yakın sabit tut: dairesel panel açılır. Elini bir yöne götür ve yumruk yap: o yöndeki işlem çalışır. Seste yumruğu tutarsan devam eder. Şarkı seçmek için iki parmağını (✌️) yarım saniye göster: playlist'lerin açılır. Açık elini aşağı ya da yukarı götürünce liste kayar, uzaklaştıkça hızlanır; yumruk seçer, sola götürmek geri döner. ATLAS konuşurken açık avuç onu susturur. Görüntü Mac'ten çıkmaz ve kaydedilmez. Kamera yalnızca bu kutu işaretliyken açıktır.")] + slotRows,
             .privacy: [label("Mac'inden ne çıkar?"),
-                       note("Ses kaydın çıkmaz: tanıma ve konuşma bu Mac'te yapılır. Yazıya dönen isteğin ve ilgili hafıza kayıtları cevap için Claude'a gider. Şarkı adı Apple kataloğunda aranır. Ekran görüntüsü yalnızca onaylarsan gönderilir."),
+                       note("Ses kaydın çıkmaz: tanıma ve konuşma bu Mac'te yapılır. Yazıya dönen isteğin ve ilgili hafıza kayıtları cevap için Claude'a gider. Şarkı adı Apple kataloğunda aranır. Proje takibi GitHub'dan yalnızca okur. Ekran görüntüsü yalnızca onaylarsan gönderilir."),
                        label("Ses profili"), note("Yalnızca bu Mac'te sayısal bir parmak izi olarak durur, kayıt saklanmaz. Hiçbir işlemi tek başına onaylamaz."),
                        label("Teşhis"), note("Sağlık bilgisi konuşma metni içermez.")],
             .permissions: [label("macOS izinleri"), permissionLabel] + permissionButtons,
@@ -413,6 +423,7 @@ final class SettingsWindowController: NSWindowController, NSTableViewDataSource,
             settings.eventLeadMinutes = lead
             onEventReminder?()
         }
+        settings.watchBuilds = buildsCheckbox.state == .on
         settings.airDeck = airDeckCheckbox.state == .on
         for (slot, popup) in slotPopups { settings.setAirDeckAction(AirDeckAction.allCases[max(0, popup.indexOfSelectedItem)], for: slot) }
         onAppearanceChanged?()
@@ -483,6 +494,7 @@ final class SettingsWindowController: NSWindowController, NSTableViewDataSource,
         briefingCheckbox.state = settings.morningBriefing ? .on : .off
         wakeCheckbox.state = settings.heyAtlasModel ? .on : .off
         eventPopup.selectItem(at: Settings.eventLeadChoices.firstIndex(of: settings.eventLeadMinutes) ?? 2)
+        buildsCheckbox.state = settings.watchBuilds ? .on : .off
         quietCheckbox.state = settings.quietNights ? .on : .off
         orbCheckbox.state = settings.floatingOrb ? .on : .off
         airDeckCheckbox.state = settings.airDeck ? .on : .off
@@ -545,6 +557,25 @@ final class SettingsWindowController: NSWindowController, NSTableViewDataSource,
                 self.show(AtlasError.unexpected(status: -1).turkishMessage, ok: false)
             }
         }
+    }
+
+    @objc private func openProjects() { projects?.edit() }
+    @objc private func openGitHub() { NSWorkspace.shared.open(URL(string: "https://github.com/settings/personal-access-tokens/new")!) }
+
+    @objc private func saveGitHub() {
+        let typed = githubField.stringValue
+        guard !typed.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, let projects else { return }
+        githubLabel.stringValue = "Denetliyorum…"
+        Task { @MainActor in
+            let problem = await projects.saveKey(typed)
+            self.githubField.stringValue = ""
+            self.githubLabel.stringValue = problem ?? "Anahtar kayıtlı ✓"
+        }
+    }
+
+    @objc private func removeGitHub() {
+        projects?.removeKey()
+        githubLabel.stringValue = "Anahtar silindi."
     }
 
     @objc private func removeKey() {

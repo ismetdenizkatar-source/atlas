@@ -22,7 +22,7 @@ public enum ToolCatalog {
     public static let names = [
         "uygulama_ac", "muzik", "muzik_kutuphane", "ses_duzeyi", "zamanlayici_kur", "zamanlayici_durum", "zamanlayici_iptal",
         "not_al", "notlarda_ara", "dosya_bul", "dosya_goster", "brave", "ekran", "kontrol", "hafiza", "uygulama_kapat",
-        "takvim", "hatirlatici", "gunluk_ozet", "alarm_kur", "rutin", expertTool,
+        "takvim", "hatirlatici", "gunluk_ozet", "alarm_kur", "rutin", "proje", "github", expertTool,
     ]
 
     public static func definitions(timeZone: TimeZone, includeExpert: Bool) -> [JSONValue] {
@@ -56,6 +56,11 @@ public enum ToolCatalog {
             tool("alarm_kur", "Belirli bir saat için ATLAS alarmı kurar. Mac uykudaysa çalmaz. Tarihli ya da telefona da gelmesi gereken şeyler için hatirlatici kullan.",
                  ["saat": prop("string", "24 saat biçiminde, örneğin 07:30"), "etiket": prop("string", "İsteğe bağlı kısa ad"), "her_gun": prop("boolean", "Her gün tekrar etsin mi")],
                  required: ["saat"]),
+            tool("proje", "Kullanıcının projelerine ait ayrı kayıtlar: yapılacaklar, kararlar, notlar. nerede_kalmistim özet verir, ekle yeni kayıt yazar (onay sorulur), bitir bir işi tamamlar.",
+                 ["islem": ["type": "string", "enum": ["listele", "nerede_kalmistim", "ekle", "bitir"]], "ad": prop("string", "Proje adı"),
+                  "tur": ["type": "string", "enum": ["yapılacak", "karar", "not"]], "metin": prop("string", "Kayıt ya da biten iş")], required: ["islem"]),
+            tool("github", "Projenin GitHub deposunu yalnızca okur: son derleme geçti mi, son değişiklikler neler.",
+                 ["islem": ["type": "string", "enum": ["derleme", "degisiklikler"]], "proje": prop("string", "Proje adı; boşsa ATLAS")], required: ["islem"]),
             tool("rutin", "Kullanıcının adını verdiği hazır adımlar. calistir adı verilen rutini başlatır, listele gösterir, kaydet yeni rutini onayla saklar. Adımlar noktalı virgülle ayrılır ve yalnızca şunlar olabilir: aç <uygulama>; playlist <ad>; şarkı <ad>; ses <0-100>; zamanlayıcı <dakika>; duraklat; söyle <cümle>.",
                  ["islem": ["type": "string", "enum": ["calistir", "listele", "kaydet"]], "ad": prop("string", "Rutinin adı, örneğin Çalışma modu"),
                   "adimlar": prop("string", "kaydet için adımlar, örneğin: ses 30; aç Notlar; zamanlayıcı 50")], required: ["islem"]),

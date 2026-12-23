@@ -25,12 +25,14 @@ public struct KeychainSecretStore: SecretStore {
     public static let service = "com.bruperlabs.atlas"
     public static let account = "anthropic-api-key"
 
-    public init() {}
+    private let account: String
+
+    public init(account: String = KeychainSecretStore.account) { self.account = account }
 
     private var query: [String: Any] {
         [kSecClass as String: kSecClassGenericPassword,
          kSecAttrService as String: Self.service,
-         kSecAttrAccount as String: Self.account]
+         kSecAttrAccount as String: account]
     }
 
     public func read() -> String? {

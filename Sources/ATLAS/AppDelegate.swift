@@ -13,6 +13,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private let updater = Updater()
     private var listeningItem: NSMenuItem?
     private var guestItem: NSMenuItem?
+    private lazy var projects = ProjectCenter(settings: settings)
     private lazy var day = DayCenter(settings: settings, tools: tools, voice: voice, chat: chat)
     private lazy var airDeck = AirDeckController(settings: settings)
     private var airDeckItem: NSMenuItem?
@@ -54,6 +55,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         airDeck.firstPage = { [weak self] in self?.firstDeckPage() }
         airDeck.choose = { [weak self] page, row in await self?.chooseDeckRow(page, row) }
         airDeck.onStatus = { [weak self] text in self?.settingsWindow.showAirDeck(text) }
+        settingsWindow.projects = projects
         settingsWindow.onEventReminder = { [weak self] in self?.day.eventReminderChanged() }
         settingsWindow.preferences = tools.memory
         settingsWindow.voice = voice
@@ -88,7 +90,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             self?.listeningItem?.state = (self?.voice.listeningMode ?? false) ? .on : .off
         }
         tools.day = day
+        tools.projects = projects
         day.start()
+        projects.onNews = { [weak self] text in self?.day.notify(text) }
+        projects.start()
         hotKey = HotKey { [weak self] in
             self?.openChat()
             self?.voice.toggleTalk()
@@ -145,7 +150,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 onToolUse: { [weak self] _, result in self?.chat.append("İŞLEM", result) })
             chat.conversation?.extraTools = { [weak tools] in tools?.mcp.definitions ?? [] }
             chat.conversation?.log = conversationLog
-            chat.conversation?.localReply = { [weak self] text in await self?.day.reply(to: text) }
+            chat.conversation?.localReply = { [weak self] text in
+                guard let self else { return nil }
+                if let answer = await self.day.reply(to: text) { return answer }
+                return await self.projects.reply(to: text, privateMode: self.chat.conversation?.privateMode ?? false)
+            }
+            chat.conversation?.extraContext = { [weak self] text in self?.projects.book.context(for: text) }
             chat.conversation?.memory = memoryStore
             chat.conversation?.dictionary = dictionary
             chat.conversation?.systemStatus = { [weak self] in
@@ -188,6 +198,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         airDeckItem = deck
         menu.addItem(deck)
         menu.addItem(item("Alarmı Sustur", #selector(stopRinging), ""))
+        menu.addItem(item("Projeler…", #selector(openProjects), ""))
         menu.addItem(item("Rutinler…", #selector(openRoutines), ""))
         menu.addItem(item("Sabah Özeti", #selector(morningBriefing), ""))
         menu.addItem(.separator())
@@ -279,6 +290,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     @objc func stopRinging() { chat.append("BİLGİ", day.stopRinging() ? "Alarmı susturdum." : "Çalan bir alarm yok.") }
+    @objc func openProjects() { projects.edit() }
     @objc func openRoutines() { day.editRoutines() }
 
     @objc func toggleAirDeck() {
