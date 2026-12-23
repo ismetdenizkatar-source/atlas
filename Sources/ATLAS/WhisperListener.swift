@@ -177,6 +177,11 @@ final class WhisperListener: Listener {
     /// ATLAS's own loudness; see PiperSpeaker.ownLevel.
     var ownLevel: (() -> Double?)?
     var onDuck: ((Bool) -> Void)?
+    /// What ATLAS played while the microphone recorded; see PiperSpeaker.played.
+    var played: ((TimeInterval, Int) -> [Float]?)?
+    private let echo = EchoCanceller()
+    private(set) var bargeStats = BargeInStats()
+    var bargeReport: String { bargeStats.report(reduction: echo.reduction) }
     private var barge = BargeInDetector()
     private var bargeAudio: [Float] = []
     private var verification: Task<Void, Never>?
@@ -527,7 +532,8 @@ final class WhisperListener: Listener {
             let target = self.target
             // Keep the tap on the hardware format. A route change invalidates
             // the converter; drop that buffer and let the heartbeat reconnect.
-            input.installTap(onBus: 0, bufferSize: 512, format: nil) { [weak self] buffer, _ in
+            input.installTap(onBus: 0, bufferSize: 512, format: nil) { [weak self] buffer, when in
+                let time = when.isHostTimeValid ? AVAudioTime.seconds(forHostTime: when.hostTime) : ProcessInfo.processInfo.systemUptime
                 guard buffer.frameLength > 0, buffer.frameLength <= 65536,
                       buffer.format.isEqual(format) else { return }
                 let ratio = target.sampleRate / format.sampleRate
@@ -552,7 +558,7 @@ final class WhisperListener: Listener {
                 heartbeat.observe(rms: level, now: ProcessInfo.processInfo.systemUptime)
                 Task { @MainActor in
                     guard let self, self.tapEpoch == epoch else { return }
-                    self.process(samples, level: level)
+                    self.process(samples, level: level, time: time)
                 }
             }
             tapInstalled = true
@@ -574,6 +580,7 @@ final class WhisperListener: Listener {
 
     /// Called with everything heard since the user started talking over ATLAS.
     private func verifyInterrupt(_ clip: [Float]) {
+        bargeStats.checked += 1
         let epoch = speechEpoch
         let began = ProcessInfo.processInfo.systemUptime
         verification = Task { [weak self, server] in
@@ -586,31 +593,37 @@ final class WhisperListener: Listener {
             guard let self, !Task.isCancelled, self.speechEpoch == epoch, let stop = self.interrupt else { return }
             self.verification = nil
             guard confirmed || BargeInText.decide(heard, playback: self.playback) != .ignore else {
+                if heard == nil || heard == "[ses belirsiz]" { self.bargeStats.unclear += 1 }
                 self.barge.rejected()
                 self.onDuck?(false)
                 return
             }
+            self.bargeStats.accepted += 1
             self.confirmedHandoff = true
             self.interrupt = nil
             stop()
+            self.onDuck?(false)
             self.onInterruptConfirmed?((ProcessInfo.processInfo.systemUptime - began) * 1000)
         }
     }
 
-    private func process(_ samples: [Float], level: Float) {
+    private func process(_ samples: [Float], level: Float, time: TimeInterval) {
         if lastState != .receiving { reportState() }
         self.level = min(1, Double(level) * 45)
         onLevel?(min(1, Double(level) * 45))
         if interrupt != nil || confirmedHandoff {
-            bargeAudio.append(contentsOf: samples)
+            // Take ATLAS's own voice out first, so a user who is quieter than ATLAS is still noticed and understood.
+            var clean = samples
+            if interrupt != nil, let own = played?(time, samples.count) { clean = echo.process(samples, reference: own) }
+            bargeAudio.append(contentsOf: clean)
             guard interrupt != nil else { return }
-            let action = barge.push(samples, playing: ownLevel?() ?? nil)
+            let action = barge.push(clean, playing: ownLevel?() ?? nil)
             // Before anyone talks only the last moment is kept; from then on everything, so no word is lost.
             let limit = barge.isDucked ? 16_000 * 12 : 8_000
             if bargeAudio.count > limit { bargeAudio.removeFirst(bargeAudio.count - limit) }
             switch action {
-            case .duck: onDuck?(true)
-            case .restore: onDuck?(false)
+            case .duck: bargeStats.lowered += 1; onDuck?(true)
+            case .restore: bargeStats.echo += 1; onDuck?(false)
             case .verify: verifyInterrupt(bargeAudio)
             case .none: break
             }

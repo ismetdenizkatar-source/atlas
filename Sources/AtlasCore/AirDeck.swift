@@ -14,7 +14,7 @@ public struct HandPose: Equatable, Sendable {
         case wrist, thumbTip, indexBase, indexMiddle, indexTip, middleBase, middleMiddle, middleTip
         case ringBase, ringMiddle, ringTip, littleBase, littleMiddle, littleTip
     }
-    public enum Shape: Equatable, Sendable { case open, fist, other }
+    public enum Shape: Equatable, Sendable { case open, fist, two, other }
 
     public let points: [Joint: HandPoint]
     public init(points: [Joint: HandPoint]) { self.points = points }
@@ -37,14 +37,19 @@ public struct HandPose: Equatable, Sendable {
         guard let wrist = points[.wrist], palm > 0 else { return .other }
         let fingers: [(Joint, Joint)] = [(.indexMiddle, .indexTip), (.middleMiddle, .middleTip), (.ringMiddle, .ringTip), (.littleMiddle, .littleTip)]
         var extended = 0, curled = 0
+        var ratios: [Double] = []
         for (middle, tip) in fingers {
             guard let m = points[middle], let t = points[tip] else { return .other }
             let ratio = t.distance(wrist) / max(m.distance(wrist), 1e-6)
+            ratios.append(ratio)
             if ratio > 1.12 { extended += 1 }
             if ratio < 1.02 { curled += 1 }
         }
         if extended == 4, let index = points[.indexTip], let little = points[.littleTip], let middle = points[.middleTip],
            middle.y > wrist.y, index.distance(little) > palm * 0.55 { return .open }
+        // Two fingers up ("V"): index and middle straight, the others closed.
+        if let wrist = points[.wrist], let middle = points[.middleTip], middle.y > wrist.y,
+           ratios[0] > 1.12, ratios[1] > 1.12, ratios[2] < 1.02, ratios[3] < 1.02 { return .two }
         return curled == 4 ? .fist : .other
     }
 }
@@ -63,7 +68,7 @@ public enum AirDeckSlot: String, CaseIterable, Sendable {
 }
 
 public enum AirDeckAction: String, CaseIterable, Sendable {
-    case playPause, next, previous, louder, quieter, silence, talk, nothing
+    case playPause, next, previous, louder, quieter, silence, talk, list, nothing
 
     public var title: String {
         switch self {
@@ -74,6 +79,7 @@ public enum AirDeckAction: String, CaseIterable, Sendable {
         case .quieter: return "Sesi kıs"
         case .silence: return "ATLAS'ı sustur"
         case .talk: return "ATLAS'la konuş"
+        case .list: return "Şarkı listesi"
         case .nothing: return "Boş"
         }
     }
@@ -86,6 +92,7 @@ public enum AirDeckAction: String, CaseIterable, Sendable {
         case .quieter: return "Ses −"
         case .silence: return "Sus"
         case .talk: return "Konuş"
+        case .list: return "Liste"
         case .nothing: return "–"
         }
     }
@@ -96,7 +103,8 @@ public enum AirDeckAction: String, CaseIterable, Sendable {
 /// Turns hand poses into events. Nothing happens until an open palm is held still in front of the camera;
 /// then a ring opens, the hand moves to a side and a fist selects it.
 public struct AirDeckRecognizer {
-    public enum Event: Equatable, Sendable { case opened, moved(AirDeckSlot), selected(AirDeckSlot), repeated(AirDeckSlot), closed, stop }
+    public enum Event: Equatable, Sendable { case opened, moved(AirDeckSlot), selected(AirDeckSlot), repeated(AirDeckSlot), closed, stop
+        case listOpened, listMoved(Int), listSelected, listBack, listClosed }
 
     static let holdToOpen = 0.7
     static let holdToStop = 0.45
@@ -110,9 +118,13 @@ public struct AirDeckRecognizer {
     static let stillness = 0.35
 
     public private(set) var isOpen = false
+    public private(set) var isListing = false
+    private var lastStep = 0.0
+    private var wentBack = false
     public private(set) var slot: AirDeckSlot = .center
     private var origin: HandPoint?
     private var still: (point: HandPoint, since: Double)?
+    private var twoSince: (point: HandPoint, since: Double)?
     private var lastSeen = 0.0
     private var lastUse = 0.0
     private var fistSince: Double?
@@ -130,15 +142,24 @@ public struct AirDeckRecognizer {
             if now - lastSeen > Self.lostAfter {
                 needsRelease = false
                 if isOpen { return close(release: false) }
+                if isListing, now - lastSeen > 1.6 { return closeList() }
             }
             return []
         }
         lastSeen = now
         let shape = pose.shape
+        if isListing { return browse(shape, center, pose.palm, now) }
         return isOpen ? track(shape, center, pose.palm, now) : wait(shape, center, pose.palm, now, speaking)
     }
 
     private mutating func wait(_ shape: HandPose.Shape, _ center: HandPoint, _ palm: Double, _ now: Double, _ speaking: Bool) -> [Event] {
+        if shape == .two, !speaking {
+            needsRelease = false
+            guard let begun = twoSince, begun.point.distance(center) <= palm * Self.stillness else { twoSince = (center, now); return [] }
+            guard now - begun.since >= 0.5 else { return [] }
+            return openList(now: now)
+        }
+        twoSince = nil
         guard shape == .open else {
             still = nil
             if shape == .fist || shape == .other { needsRelease = false }
@@ -195,6 +216,62 @@ public struct AirDeckRecognizer {
             return [.moved(next)]
         }
         return now - lastUse > Self.idleAfter ? close(release: true) : []
+    }
+
+    /// Starts browsing the list; also used when a ring slot is set to the list.
+    public mutating func openList(now: Double) -> [Event] {
+        if isOpen { _ = close(release: false) }
+        isListing = true
+        origin = nil
+        twoSince = nil
+        fistSince = nil
+        selected = true // a fist that opened the list must not choose its first row
+        wentBack = false
+        lastUse = now
+        lastStep = now
+        return [.listOpened]
+    }
+
+    /// Closed by the app, for example after a song was chosen.
+    public mutating func endList() { _ = closeList() }
+
+    private mutating func closeList() -> [Event] {
+        isListing = false
+        origin = nil
+        fistSince = nil
+        selected = false
+        needsRelease = true
+        return [.listClosed]
+    }
+
+    /// Open hand below the starting point scrolls down, above it scrolls up; further away is faster. A fist chooses.
+    private mutating func browse(_ shape: HandPose.Shape, _ center: HandPoint, _ palm: Double, _ now: Double) -> [Event] {
+        if shape == .fist {
+            guard let since = fistSince else { fistSince = now; return [] }
+            guard !selected, now - since >= Self.holdFist else { return [] }
+            selected = true
+            lastUse = now
+            origin = nil // the next page starts from wherever the hand opens
+            return [.listSelected]
+        }
+        fistSince = nil
+        guard shape == .open else { return now - lastUse > 12 ? closeList() : [] }
+        selected = false
+        guard let origin else { self.origin = center; return [] }
+        let dx = (center.x - origin.x) / palm, dy = (center.y - origin.y) / palm
+        if dx < -1.3, abs(dx) > abs(dy) {
+            guard !wentBack else { return [] }
+            wentBack = true
+            lastUse = now
+            return [.listBack]
+        }
+        if abs(dx) < 0.8 { wentBack = false }
+        let reach = abs(dy)
+        guard !wentBack, reach > 0.45 else { return now - lastUse > 12 ? closeList() : [] }
+        lastUse = now
+        guard now - lastStep >= (reach < 0.9 ? 0.45 : reach < 1.4 ? 0.2 : 0.08) else { return [] }
+        lastStep = now
+        return [.listMoved(dy < 0 ? 1 : -1)]
     }
 
     private mutating func close(release: Bool) -> [Event] {

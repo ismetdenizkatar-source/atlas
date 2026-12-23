@@ -46,6 +46,7 @@ enum HealthReport {
             "Ollama: kullanılmıyor",
             "Son ses tanıma: " + ms(voice.lastDecodeMs),
             "Son model yanıtı: " + ms(voice.lastModelMs),
+            "Konuşurken bölme: " + voice.bargeReport,
             "Son başarısız işlemler: " + (conversation.map { Diagnostics.failures($0.failures) } ?? "yok"),
             "Son çökme: " + lastCrash(),
             "Güncelleme: " + updateStatus,

@@ -112,6 +112,7 @@ final class VoiceController {
         whisperListener.onLevel = { [weak chat] level in chat?.orb.microphone = level }
         chat.orb.output = { [weak speaker] in speaker?.level ?? 0 }
         whisperListener.ownLevel = { [weak speaker] in speaker.map { $0.ownLevel } ?? 0 }
+        whisperListener.played = { [weak speaker] time, count in speaker?.played(at: time, count: count) }
         whisperListener.onDuck = { [weak speaker] on in speaker?.duck(on) }
         speaker.onSpeech = { [weak self] text in
             guard let self else { return }
@@ -150,6 +151,7 @@ final class VoiceController {
 
     /// Real values only: the listening line and the delays measured in this session.
     var healthInfo: (listening: String, latency: LatencyStats) { (diagnostic, loop?.latency ?? latency) }
+    var bargeReport: String { whisperListener.bargeReport }
     var microphoneLevel: Double { isActive ? whisperListener.level : 0 }
 
     private var diagnostic: String {
