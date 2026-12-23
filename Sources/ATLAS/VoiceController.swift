@@ -111,7 +111,8 @@ final class VoiceController {
         }
         whisperListener.onLevel = { [weak chat] level in chat?.orb.microphone = level }
         chat.orb.output = { [weak speaker] in speaker?.level ?? 0 }
-        whisperListener.playbackSnapshot = { [weak speaker] in speaker?.playbackSnapshot ?? (nil, 0) }
+        whisperListener.ownLevel = { [weak speaker] in speaker.map { $0.ownLevel } ?? 0 }
+        whisperListener.onDuck = { [weak speaker] on in speaker?.duck(on) }
         speaker.onSpeech = { [weak self] text in
             guard let self else { return }
             self.whisperListener.playback = text
@@ -394,8 +395,16 @@ final class VoiceController {
     }
 
     private func handle(_ event: VoiceEvent) {
-        whisperListener.interrupt = nil
-        speaking = false
+        // While ATLAS is talking, a finished reply or the next sentence must not drop what the user is saying over it.
+        let stillTalking: Bool
+        switch event {
+        case .replied, .speaking: stillTalking = speaking && whisperListener.interrupt != nil
+        default: stillTalking = false
+        }
+        if !stillTalking {
+            whisperListener.interrupt = nil
+            speaking = false
+        }
         switch event {
 
         case .waitingForWake:
@@ -431,7 +440,7 @@ final class VoiceController {
         case .replied(let reply): chat.append("ATLAS", reply)
         case .speaking:
             speaking = true
-            if listener === whisperListener {
+            if listener === whisperListener, whisperListener.interrupt == nil {
                 whisperListener.interrupt = { [weak self] in
                     if let loop = self?.loop { loop.interruptSpeech() } else { self?.speaker.stop() }
                     self?.chat.setStatus("Dinliyorum…")
