@@ -65,8 +65,8 @@ public final class GitHub {
     public func runs(_ repo: String) async throws -> [BuildRun] {
         guard Self.isRepo(repo) else { throw Failure.notFound }
         return (try await get("repos/\(repo)/actions/runs?per_page=15"))["workflow_runs"]?.arrayValue?.compactMap { run in
-            guard let id = run["id"]?.intValue else { return nil }
-            return BuildRun(id: id, name: Self.line(run["name"]?.stringValue), title: Self.line(run["display_title"]?.stringValue),
+            guard case .number(let id)? = run["id"] else { return nil }
+            return BuildRun(id: Int(id), name: Self.line(run["name"]?.stringValue), title: Self.line(run["display_title"]?.stringValue),
                             branch: run["head_branch"]?.stringValue ?? "", status: run["status"]?.stringValue ?? "",
                             conclusion: run["conclusion"]?.stringValue, created: Self.date(run["created_at"]?.stringValue))
         } ?? []
