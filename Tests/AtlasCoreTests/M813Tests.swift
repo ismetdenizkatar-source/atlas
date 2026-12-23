@@ -82,6 +82,18 @@ final class M813CrashSummaryTests: XCTestCase {
         XCTAssertTrue(text.contains("ATLAS +77"))
     }
 
+    func testTheCallRightBeforeOursIsShown() throws {
+        let deep = report.replacingOccurrences(of: #""lastExceptionBacktrace":["#, with: #""lastExceptionBacktrace":["#
+            + (0..<8).map { #"{"imageOffset":\#($0),"symbol":"sys\#($0)","imageIndex":1},"# }.joined())
+            .replacingOccurrences(of: #"{"imageOffset":5,"symbol":"objc_exception_throw","imageIndex":1}"#, with: #"{"imageOffset":5,"symbol":"drawText","imageIndex":1}"#)
+        XCTAssertTrue(try XCTUnwrap(CrashSummary.parse(deep)).contains("drawText"))
+    }
+
+    func testOneLineForOlderCrashes() {
+        XCTAssertEqual(CrashSummary.line(report), "sürüm 2.0.0-m8.12 · startEngine")
+        XCTAssertNil(CrashSummary.line("x"))
+    }
+
     func testBrokenFilesGiveNothing() {
         XCTAssertNil(CrashSummary.parse(""))
         XCTAssertNil(CrashSummary.parse("{}\nabc"))

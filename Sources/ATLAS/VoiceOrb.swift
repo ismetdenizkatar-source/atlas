@@ -5,7 +5,34 @@ final class VoiceOrb: NSView {
     var microphone: Double = 0 { didSet { mirror?.microphone = microphone } }
     /// The floating orb shows exactly what the chat window's orb shows.
     weak var mirror: VoiceOrb? { didSet { mirror?.update(state) } }
-    var compact = false
+    var compact = false { didSet { label.isHidden = compact } }
+    /// A normal label. It used to be drawn as text on every animation frame, and that drawing crashed the app (23 December 2026).
+    private let label: NSTextField = {
+        let field = NSTextField(labelWithString: "A T L A S    /    M 8")
+        field.font = .monospacedSystemFont(ofSize: 10, weight: .medium)
+        field.alignment = .center
+        field.setAccessibilityElement(false)
+        return field
+    }()
+    private var tint: NSColor {
+        if troubled { return NSColor(calibratedRed: 1.0, green: 0.66, blue: 0.36, alpha: 1) }
+        if executing { return NSColor(calibratedRed: 0.52, green: 0.76, blue: 1.0, alpha: 1) }
+        if thinking { return NSColor(calibratedRed: 0.47, green: 0.91, blue: 0.82, alpha: 1) }
+        return NSColor(calibratedRed: 0.78, green: 0.98, blue: 0.48, alpha: 1)
+    }
+
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        addSubview(label)
+        label.textColor = tint
+    }
+
+    required init?(coder: NSCoder) { fatalError("not used") }
+
+    override func layout() {
+        super.layout()
+        label.frame = NSRect(x: 0, y: 2, width: bounds.width, height: 15)
+    }
     var output: (() -> Double)?
     private var timer: Timer?
     private var phase = 0.0
@@ -20,6 +47,7 @@ final class VoiceOrb: NSView {
     func update(_ status: String) {
         state = status
         setAccessibilityLabel(status)
+        label.textColor = tint
         mirror?.update(status)
         needsDisplay = true
         startIfVisible()
@@ -49,16 +77,14 @@ final class VoiceOrb: NSView {
     private func tick(_ fps:Double) {
         phase += (thinking || executing ? 2.7 : 1.0)/fps
         let level = speaking ? (output?() ?? 0) : (listening ? microphone : 0)
-        energy += (min(1,max(0,level))-energy)*0.34
+        energy += ((level.isFinite ? min(1,max(0,level)) : 0)-energy)*0.34
         needsDisplay = true
     }
 
     override func draw(_ dirtyRect:NSRect) {
         let center = NSPoint(x:bounds.midX,y:bounds.midY+(compact ? 0 : 6))
         let radius = 34 + 2*sin(phase*1.6) + energy*9
-        let tint = troubled ? NSColor(calibratedRed:1.0,green:0.66,blue:0.36,alpha:1) :
-            executing ? NSColor(calibratedRed:0.52,green:0.76,blue:1.0,alpha:1) : thinking ? NSColor(calibratedRed:0.47,green:0.91,blue:0.82,alpha:1) :
-            NSColor(calibratedRed:0.78,green:0.98,blue:0.48,alpha:1)
+        let tint = self.tint
         NSGradient(starting:tint.withAlphaComponent(0.18+energy*0.18),ending:tint.withAlphaComponent(0))?
             .draw(fromCenter:center,radius:0,toCenter:center,radius:radius*1.7,options:[])
         for i in 0..<13 {
@@ -83,9 +109,5 @@ final class VoiceOrb: NSView {
             let r = (thinking || executing ? 52 - (phase*14+Double(i)*7).truncatingRemainder(dividingBy:50) : radius+12+sin(phase+a)*4)
             NSBezierPath(ovalIn:NSRect(x:center.x+r*cos(a),y:center.y+r*sin(a),width:1.6,height:1.6)).fill()
         }
-        guard !compact else { return }
-        let label = "A T L A S    /    M 8" as NSString
-        let style:[NSAttributedString.Key:Any] = [.font:NSFont.monospacedSystemFont(ofSize:10,weight:.medium),.foregroundColor:tint]
-        label.draw(at:NSPoint(x:bounds.midX-label.size(withAttributes:style).width/2,y:3),withAttributes:style)
     }
 }
