@@ -426,6 +426,7 @@ public struct MicrophoneHealth {
 /// and search over plausible audio output, input, and callback latency.
 public struct PlaybackReference {
     private let samples: [Float]
+    let envelope: [Float] // one value per 20 ms
     private static let rate = 4000
 
     public init?(wav: Data) {
@@ -462,6 +463,7 @@ public struct PlaybackReference {
                     start = end
                 }
                 samples = Array(repeating: 0, count: 320) + reduced
+                envelope = Self.makeEnvelope(reduced[...])
                 return
             }
             offset += length + (length & 1)

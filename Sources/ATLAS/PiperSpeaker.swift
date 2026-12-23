@@ -25,8 +25,30 @@ final class PiperSpeaker: NSObject, Speaker, AVAudioPlayerDelegate {
     private var process: Process?
     private var player: AVAudioPlayer?
     private var reference: PlaybackReference?
-    var playbackSnapshot: (PlaybackReference?, TimeInterval) {
-        (reference, player?.currentTime ?? 0)
+    private var macVoice = false
+    private var tail: (level: Double, until: TimeInterval) = (0, 0)
+    /// Loudness of ATLAS's own voice right now, at full (not lowered) volume. nil: the Mac voice is speaking.
+    var ownLevel: Double? {
+        if macVoice { return nil }
+        let now = ProcessInfo.processInfo.systemUptime
+        guard let player, player.isPlaying else { return now < tail.until ? tail.level : 0 }
+        guard let reference else { return nil }
+        return max(reference.level(at: player.currentTime) * Double(baseVolume), now < tail.until ? tail.level : 0)
+    }
+    private var baseVolume: Float { Float(settings.speechVolume) * settings.voiceMode.volumeFactor }
+    private var ducked = false
+
+    /// Lowers ATLAS's voice while it checks whether the user is talking.
+    func duck(_ on: Bool) {
+        guard ducked != on else { return }
+        ducked = on
+        player?.setVolume(baseVolume * (on ? BargeInDetector.duckedVolume : 1), fadeDuration: on ? 0.02 : 0.15)
+    }
+
+    private func speakWithMac(_ text: String, language: String? = nil) async {
+        macVoice = true
+        if let language { await fallback.speak(text, language: language) } else { await fallback.speak(text) }
+        macVoice = false
     }
     private var playContinuation: CheckedContinuation<Bool, Never>?
     private var stopped = false
@@ -81,17 +103,17 @@ final class PiperSpeaker: NSObject, Speaker, AVAudioPlayerDelegate {
                await play(greeting.data, greeting:true) { return }
             guard turn == generation, !stopped else { return }
             prepareGreeting()
-            await fallback.speak(text)
+            await speakWithMac(text)
             return
         }
         if let title = SpeechText.englishTitle(text) {
-            await fallback.speak(title,language:"en-US")
+            await speakWithMac(title, language: "en-US")
             return
         }
         let chunks = SpeechText.chunks(text)
         guard !chunks.isEmpty else { return }
         guard await ensureServer() else {
-            if turn == generation, !stopped { await fallback.speak(text) }
+            if turn == generation, !stopped { await speakWithMac(text) }
             return
         }
         guard turn == generation, !stopped else { return }
@@ -107,12 +129,12 @@ final class PiperSpeaker: NSObject, Speaker, AVAudioPlayerDelegate {
             guard let audio = await next?.value, turn == generation, !stopped else {
                 guard turn == generation, !stopped else { return }
                 report(Self.failed)
-                await fallback.speak(chunks[index...].joined(separator: " "))
+                await speakWithMac(chunks[index...].joined(separator: " "))
                 return
             }
             next = index + 1 < chunks.count ? Task { await self.synthesize(chunks[index + 1]) } : nil
             if !(await play(audio)), turn == generation, !stopped {
-                await fallback.speak(chunks[index])
+                await speakWithMac(chunks[index])
             }
         }
     }
@@ -120,6 +142,7 @@ final class PiperSpeaker: NSObject, Speaker, AVAudioPlayerDelegate {
     func stop() {
         generation &+= 1
         stopped = true
+        ducked = false
         player?.volume = 0
         player?.stop()
         next?.cancel()
@@ -211,7 +234,7 @@ final class PiperSpeaker: NSObject, Speaker, AVAudioPlayerDelegate {
               player.duration.isFinite, player.duration > 0, player.duration <= 180 else { return false }
         reference = PlaybackReference(wav: data)
         self.player = player
-        player.volume = Float(settings.speechVolume) * settings.voiceMode.volumeFactor
+        player.volume = baseVolume * (ducked ? BargeInDetector.duckedVolume : 1)
         player.isMeteringEnabled = true
         player.delegate = self
         return await withCheckedContinuation { continuation in
@@ -230,6 +253,9 @@ final class PiperSpeaker: NSObject, Speaker, AVAudioPlayerDelegate {
     private func resumePlay(_ success: Bool) {
         watchdog?.cancel()
         watchdog = nil
+        if let player, let reference {
+            tail = (reference.level(at: success ? player.duration : player.currentTime) * Double(baseVolume), ProcessInfo.processInfo.systemUptime + 0.36)
+        }
         player?.delegate = nil
         player?.stop()
         player = nil

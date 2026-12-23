@@ -55,6 +55,10 @@ public final class VoiceLoop {
     /// Used for measuring and for duplicate detection; kept apart from `now`, which drives deadlines.
     public var clock: () -> Date = Date.init
     public var latency = LatencyStats()
+    /// Said once when an answer takes longer than this, so silence does not look like "not heard".
+    public static let waitingPhrase = "Bakıyorum."
+    public var waitingAfter: TimeInterval = 2.5
+    private var waitingTask: Task<Void, Never>?
     public var pendingSpeechCount: Int { queue.count + (queueTask == nil ? 0 : 1) }
     private var turnStarted: Date?
     private var lastUtterance: (key: String, at: Date)?
@@ -144,6 +148,23 @@ public final class VoiceLoop {
         if let last = lastEfendim, clock().timeIntervalSince(last) < Self.duplicateWindow { return }
         lastEfendim = clock()
         await say(Self.efendim)
+    }
+
+    private func startWaitingPhrase() {
+        waitingTask?.cancel()
+        waitingTask = Task { [weak self] in
+            guard let delay = self?.waitingAfter else { return }
+            try? await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
+            guard let self, !Task.isCancelled, !self.cancelled, !self.speechInterrupted, self.voiceMode.speaks,
+                  self.turnStarted != nil, self.queueTask == nil else { return }
+            // Not counted as the first spoken answer.
+            self.queue.append(Self.waitingPhrase)
+            self.onEvent(.speaking)
+            self.queueTask = Task { [weak self] in
+                await self?.drainQueue()
+                if let self, self.turnStarted != nil, !self.cancelled { self.onEvent(.thinking) }
+            }
+        }
     }
 
     private func enqueue(_ text: String) {
@@ -239,6 +260,9 @@ public final class VoiceLoop {
             }
             onEvent(.heard(utterance))
             onEvent(.thinking)
+            speechInterrupted = false
+            startWaitingPhrase()
+            defer { waitingTask?.cancel() }
             do {
                 if let streaming = respondStreaming {
                     speechInterrupted = false
@@ -251,6 +275,7 @@ public final class VoiceLoop {
                             if let text = speech.accept(sentence) { self.enqueue(text) }
                         }
                     }
+                    waitingTask?.cancel()
                     if cancelled { break }
                     onEvent(.replied(reply))
                     unspokenTail = SpeechText.unspoken(reply, mode: voiceMode)
@@ -264,6 +289,8 @@ public final class VoiceLoop {
                     continue
                 }
                 let reply = try await respond(utterance)
+                waitingTask?.cancel()
+                await queueTask?.value
                 if cancelled { break }
                 onEvent(.replied(reply))
                 unspokenTail = SpeechText.unspoken(reply, mode: voiceMode)
