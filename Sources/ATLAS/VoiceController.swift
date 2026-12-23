@@ -227,6 +227,18 @@ final class VoiceController {
         }
     }
 
+    /// Speaks up on its own. Waits for a running conversation to end, so nobody is interrupted.
+    func announce(_ text: String, waitUpTo seconds: Double) async {
+        guard settings.voiceMode.speaks else { return }
+        let end = Date().addingTimeInterval(seconds)
+        while preparing || (isActive && !waitingForWake), Date() < end { try? await Task.sleep(nanoseconds: 500_000_000) }
+        guard !preparing, !isActive || waitingForWake else { return }
+        whisperListener.mute(true)
+        await speaker.speak(text)
+        whisperListener.mute(false)
+        refreshStatus()
+    }
+
     func toggleListeningMode() {
         if isActive {
             stopAll()

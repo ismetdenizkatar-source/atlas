@@ -35,6 +35,9 @@ final class SettingsWindowController: NSWindowController, NSTableViewDataSource,
     private let airDeckCheckbox = NSButton(checkboxWithTitle: "AirDeck'i aç (kamerayı kullanır)", target: nil, action: nil)
     private let airDeckLabel = NSTextField(wrappingLabelWithString: "Durum: kapalı")
     private var slotPopups: [AirDeckSlot: NSPopUpButton] = [:]
+    private let eventPopup = NSPopUpButton()
+    private let quietCheckbox = NSButton(checkboxWithTitle: "23.00–08.00 arasında yalnızca yazıyla hatırlat", target: nil, action: nil)
+    var onEventReminder: (() -> Void)?
     private let permissionLabel = NSTextField(wrappingLabelWithString: "")
     private let healthLabel = NSTextField(wrappingLabelWithString: "")
     private let updateLabel = NSTextField(wrappingLabelWithString: "")
@@ -181,8 +184,9 @@ final class SettingsWindowController: NSWindowController, NSTableViewDataSource,
         let listenRow = NSStackView(views: [NSTextField(labelWithString: "Model:"), listenModelPopup])
         listenRow.spacing = 8
 
+        eventPopup.addItems(withTitles: Settings.eventLeadChoices.map { $0 == 0 ? "Kapalı" : "\($0) dakika önce" })
         secondsPopup.addItems(withTitles: Self.secondChoices.map { "\($0) saniye" })
-        for control in [secondsPopup, onlyMeCheckbox, guestCheckbox, orbCheckbox, musicCheckbox, airDeckCheckbox] as [NSControl] {
+        for control in [secondsPopup, onlyMeCheckbox, guestCheckbox, orbCheckbox, musicCheckbox, airDeckCheckbox, eventPopup, quietCheckbox] as [NSControl] {
             control.target = self
             control.action = #selector(extrasChanged)
         }
@@ -229,7 +233,9 @@ final class SettingsWindowController: NSWindowController, NSTableViewDataSource,
         let content2: [SettingsCategory: [NSView]] = [
             .general: [label("Adın"), nameField, label("Claude anahtarı"), keyField, keyState, actions, links, result,
                        label("Görünüm ve açılış"), orbCheckbox, note("Küreye bir kez tıklayınca konuşma başlar, çift tıklayınca sohbet açılır. Sürükleyerek taşıyabilirsin; tam ekran uygulamalarda görünmez."),
-                       launchCheckbox, briefingCheckbox],
+                       launchCheckbox, briefingCheckbox,
+                       label("Takvim hatırlatması"), row([NSTextField(labelWithString: "Etkinlikten önce haber ver:"), eventPopup]), quietCheckbox,
+                       note("Alarmlar ve zamanlayıcılar gece de çalar. Mac uykudaysa hiçbiri çalmaz.")],
             .voice: [label("Ses"), voiceRow, voiceButtons, installLabel, label("Ses düzeyi"), volumeSlider],
             .listening: [label("Dinleme (Whisper)"), listenRow, listenInstallButton, listenLabel, noiseCheckbox, secondsRow,
                          label("Uyandırma"), wakeCheckbox, wakeInstallButton, wakeLabel,
@@ -401,6 +407,12 @@ final class SettingsWindowController: NSWindowController, NSTableViewDataSource,
         settings.onlyMyVoice = onlyMeCheckbox.state == .on
         settings.guestMode = guestCheckbox.state == .on
         preferences?.learnMusic = musicCheckbox.state == .on
+        let lead = Settings.eventLeadChoices[max(0, eventPopup.indexOfSelectedItem)]
+        settings.quietNights = quietCheckbox.state == .on
+        if lead != settings.eventLeadMinutes {
+            settings.eventLeadMinutes = lead
+            onEventReminder?()
+        }
         settings.airDeck = airDeckCheckbox.state == .on
         for (slot, popup) in slotPopups { settings.setAirDeckAction(AirDeckAction.allCases[max(0, popup.indexOfSelectedItem)], for: slot) }
         onAppearanceChanged?()
@@ -470,6 +482,8 @@ final class SettingsWindowController: NSWindowController, NSTableViewDataSource,
         noiseCheckbox.state = settings.noiseReduction ? .on : .off
         briefingCheckbox.state = settings.morningBriefing ? .on : .off
         wakeCheckbox.state = settings.heyAtlasModel ? .on : .off
+        eventPopup.selectItem(at: Settings.eventLeadChoices.firstIndex(of: settings.eventLeadMinutes) ?? 2)
+        quietCheckbox.state = settings.quietNights ? .on : .off
         orbCheckbox.state = settings.floatingOrb ? .on : .off
         airDeckCheckbox.state = settings.airDeck ? .on : .off
         for (slot, popup) in slotPopups { popup.selectItem(at: AirDeckAction.allCases.firstIndex(of: settings.airDeckAction(slot)) ?? 0) }

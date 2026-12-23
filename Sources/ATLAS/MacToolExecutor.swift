@@ -12,7 +12,6 @@ final class MacToolExecutor: ToolExecutor, SessionContext, MusicAccessStatus, Me
     private var temporarySystemVolume: TemporaryMusicVolume?
     var videoActive: Bool { videoPlaying && !applePlaying }
     private var volumeTimeout: Task<Void, Never>?
-    var onTimerFinished: ((String) -> Void)?
     let memory = Preferences(.standard)
     var memoryStore: MemoryStore?
     var knownArtists: (() -> [String])?
@@ -26,8 +25,8 @@ final class MacToolExecutor: ToolExecutor, SessionContext, MusicAccessStatus, Me
     let notes: NoteStore
     let agendaStore = AgendaStore()
     let mcp = MCPManager()
-    private let timers = TimerBook()
-    private var timer: Timer?
+    /// Timers, alarms, routines and calendar reminders. Set once by the app delegate.
+    var day: DayCenter!
 
     init() {
         let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
@@ -58,11 +57,12 @@ final class MacToolExecutor: ToolExecutor, SessionContext, MusicAccessStatus, Me
         case "muzik_kutuphane": return library(input)
         case "ses_duzeyi": return volume(input)
         case "zamanlayici_kur": return startTimer(input)
-        case "zamanlayici_durum": return .ok(timers.status())
+        case "zamanlayici_durum": return .ok(day.alarms.status())
         case "zamanlayici_iptal":
-            timer?.invalidate()
-            timer = nil
-            return .ok(timers.cancel())
+            let kind: AlarmItem.Kind? = ToolArgs.string(input, "tur").map { $0 == "alarm" ? .alarm : .timer }
+            return .ok(day.cancel(kind, label: ToolArgs.string(input, "etiket")))
+        case "alarm_kur": return setAlarm(input)
+        case "rutin": return await routine(input)
         case "not_al": return addNote(input)
         case "notlarda_ara": return searchNotes(input)
         case "dosya_bul": return await findFiles(input)
@@ -473,26 +473,38 @@ final class MacToolExecutor: ToolExecutor, SessionContext, MusicAccessStatus, Me
     // MARK: Timer
 
     private func startTimer(_ input: JSONValue) -> ToolOutcome {
-        guard let minutes = ToolArgs.int(input, "dakika", range: 1...240) else { return .error("Süre 1 ile 240 dakika arasında olmalı.") }
-        let message = timers.start(minutes: minutes, label: ToolArgs.string(input, "etiket"))
-        timer?.invalidate()
-        timer = Timer.scheduledTimer(withTimeInterval: TimeInterval(minutes * 60), repeats: false) { [weak self] _ in
-            Task { @MainActor in self?.timerFired() }
-        }
-        return .ok(message)
+        guard let minutes = ToolArgs.int(input, "dakika", range: 1...1440) else { return .error("Süre 1 dakika ile 24 saat arasında olmalı.") }
+        return .ok(day.startTimer(seconds: minutes * 60, label: ToolArgs.string(input, "etiket")))
     }
 
-    private func timerFired() {
-        let label = timers.label
-        timers.finish()
-        timer = nil
-        onTimerFinished?(label.map { "Süre doldu: \($0)." } ?? "Süre doldu.")
+    private func setAlarm(_ input: JSONValue) -> ToolOutcome {
+        let parts = (ToolArgs.string(input, "saat") ?? "").split(whereSeparator: { ":.".contains($0) }).compactMap { Int($0) }
+        guard parts.count == 2 else { return .error("Saat 07:30 biçiminde olmalı.") }
+        return .ok(day.setAlarm(hour: parts[0], minute: parts[1], label: ToolArgs.string(input, "etiket"), daily: ToolArgs.bool(input, "her_gun") ?? false))
     }
+
+    private func routine(_ input: JSONValue) async -> ToolOutcome {
+        switch ToolArgs.string(input, "islem") {
+        case "listele": return .ok(day.routineList())
+        case "calistir":
+            guard let name = ToolArgs.string(input, "ad"), let found = day.routines.named(name) else { return .error("Bu adda bir rutin yok. " + day.routineList()) }
+            return .ok(await day.run(found))
+        case "kaydet":
+            guard let name = ToolArgs.string(input, "ad"), let steps = ToolArgs.string(input, "adimlar"), let made = Routine.parse(name + ": " + steps) else {
+                return .error("Rutinin adımlarını anlayamadım. Örnek: " + RoutineStore.example)
+            }
+            guard approve("Rutin kaydedilsin mi?", made.line) else { return denied() }
+            return day.routines.put(made) ? .ok("Rutin kaydedildi. “\(made.name)” deyince çalışır.") : .error("En fazla \(RoutineStore.limit) rutin olabilir.")
+        default: return .error("Bilinmeyen işlem.")
+        }
+    }
+
 
     // MARK: Notes
 
     private func addNote(_ input: JSONValue) -> ToolOutcome {
         guard let text = ToolArgs.string(input, "metin") else { return .error("Not boş olamaz.") }
+        if MemoryClassifier.isNeverStore(text) { return .error("Bunu not almıyorum: parola, kart ve kimlik numarası gibi bilgileri saklamam.") }
         do {
             try notes.add(text)
             return .ok("Not kaydedildi: \(text)")

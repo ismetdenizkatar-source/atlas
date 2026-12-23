@@ -13,6 +13,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private let updater = Updater()
     private var listeningItem: NSMenuItem?
     private var guestItem: NSMenuItem?
+    private lazy var day = DayCenter(settings: settings, tools: tools, voice: voice, chat: chat)
     private lazy var airDeck = AirDeckController(settings: settings)
     private var airDeckItem: NSMenuItem?
     private lazy var floating = FloatingOrb(source: chat.orb)
@@ -53,6 +54,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         airDeck.firstPage = { [weak self] in self?.firstDeckPage() }
         airDeck.choose = { [weak self] page, row in await self?.chooseDeckRow(page, row) }
         airDeck.onStatus = { [weak self] text in self?.settingsWindow.showAirDeck(text) }
+        settingsWindow.onEventReminder = { [weak self] in self?.day.eventReminderChanged() }
         settingsWindow.preferences = tools.memory
         settingsWindow.voice = voice
         settingsWindow.onOpenMemory = { [weak self] in self?.openMemory() }
@@ -85,11 +87,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         voice.onStateChange = { [weak self] in
             self?.listeningItem?.state = (self?.voice.listeningMode ?? false) ? .on : .off
         }
-        tools.onTimerFinished = { [weak self] message in
-            NSSound(named: "Glass")?.play()
-            self?.chat.append("BİLGİ", message)
-            Task { await self?.voice.speaker.speak(message) }
-        }
+        tools.day = day
+        day.start()
         hotKey = HotKey { [weak self] in
             self?.openChat()
             self?.voice.toggleTalk()
@@ -109,7 +108,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         Task { await tools.mcp.reload() }
     }
 
-    @objc private func didWake() { scheduleBriefingCheck(after: 10) }
+    @objc private func didWake() {
+        day.check()
+        scheduleBriefingCheck(after: 10)
+    }
 
     /// The automatic morning briefing: once a day between 05:00 and 12:00, if switched on in Ayarlar.
     private func scheduleBriefingCheck(after seconds: Double) {
@@ -143,6 +145,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 onToolUse: { [weak self] _, result in self?.chat.append("İŞLEM", result) })
             chat.conversation?.extraTools = { [weak tools] in tools?.mcp.definitions ?? [] }
             chat.conversation?.log = conversationLog
+            chat.conversation?.localReply = { [weak self] text in await self?.day.reply(to: text) }
             chat.conversation?.memory = memoryStore
             chat.conversation?.dictionary = dictionary
             chat.conversation?.systemStatus = { [weak self] in
@@ -184,6 +187,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         deck.state = settings.airDeck ? .on : .off
         airDeckItem = deck
         menu.addItem(deck)
+        menu.addItem(item("Alarmı Sustur", #selector(stopRinging), ""))
+        menu.addItem(item("Rutinler…", #selector(openRoutines), ""))
         menu.addItem(item("Sabah Özeti", #selector(morningBriefing), ""))
         menu.addItem(.separator())
         menu.addItem(item("Hafıza…", #selector(openMemory), ""))
@@ -272,6 +277,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         openSettings()
         settingsWindow.select(.performance)
     }
+
+    @objc func stopRinging() { chat.append("BİLGİ", day.stopRinging() ? "Alarmı susturdum." : "Çalan bir alarm yok.") }
+    @objc func openRoutines() { day.editRoutines() }
 
     @objc func toggleAirDeck() {
         settings.airDeck.toggle()

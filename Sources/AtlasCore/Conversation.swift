@@ -21,6 +21,8 @@ public final class Conversation {
     public nonisolated static let toolLimitMessage = "Bu istekte araç sınırına ulaşıldı."
 
     private var lastFragment: (text: String, date: Date)?
+    /// Timers, alarms, notes and routines, answered by the app without the model.
+    public var localReply: ((String) async -> String?)?
     /// Songs ATLAS just asked about, so the AirDeck list can offer them.
     public var openSongOptions: [SongOption] {
         guard let pendingSongs, Date().timeIntervalSince(pendingSongs.date) < 90 else { return [] }
@@ -84,6 +86,7 @@ public final class Conversation {
         isWaiting = true
         defer { isWaiting = false }
 
+        if let local = await localReply?(text) { return local }
         if let local = await dictionaryReply(text) { return local }
         if let local = await memoryReply(text) { return local }
         let text = learnAndApply(text)

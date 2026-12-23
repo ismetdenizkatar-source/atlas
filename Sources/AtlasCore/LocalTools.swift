@@ -85,6 +85,13 @@ public final class NoteStore {
         return Array(matches.sorted { $0.createdAt > $1.createdAt }.prefix(10))
     }
 
+    /// Notes taken on the same day as `now`, oldest first.
+    public func today(timeZone: TimeZone = .current) -> [Note] {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = timeZone
+        return notes.filter { calendar.isDate($0.createdAt, inSameDayAs: now()) }.sorted { $0.createdAt < $1.createdAt }
+    }
+
     private func load() {
         guard let data = try? Data(contentsOf: url) else { return }
         let decoder = JSONDecoder()
@@ -104,40 +111,6 @@ public final class NoteStore {
         encoder.dateEncodingStrategy = .iso8601
         encoder.outputFormatting = [.prettyPrinted]
         try encoder.encode(notes).write(to: url, options: .atomic)
-    }
-}
-
-// MARK: - Timer
-
-/// One focus/break timer at a time.
-public final class TimerBook {
-    private let now: () -> Date
-    public private(set) var deadline: Date?
-    public private(set) var label: String?
-
-    public init(now: @escaping () -> Date = Date.init) { self.now = now }
-
-    public func start(minutes: Int, label: String?) -> String {
-        deadline = now().addingTimeInterval(TimeInterval(minutes * 60))
-        self.label = label?.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty
-        return "\(minutes) dakikalık zamanlayıcı başladı\(self.label.map { " (\($0))" } ?? "")."
-    }
-
-    public func status() -> String {
-        guard let deadline else { return "Çalışan zamanlayıcı yok." }
-        let minutes = max(0, Int((deadline.timeIntervalSince(now()) / 60).rounded(.up)))
-        return "\(label.map { "\($0): " } ?? "")\(minutes) dakika kaldı."
-    }
-
-    public func cancel() -> String {
-        guard deadline != nil else { return "Çalışan zamanlayıcı yok." }
-        finish()
-        return "Zamanlayıcı iptal edildi."
-    }
-
-    public func finish() {
-        deadline = nil
-        label = nil
     }
 }
 
