@@ -75,6 +75,11 @@ final class HandCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, 
 @MainActor
 final class AirDeckController {
     var perform: ((AirDeckAction) async -> Void)?
+    var performTaught: (() -> Void)?
+    /// Collects poses while a gesture is being taught; nothing else reacts meanwhile.
+    private var lesson: [HandPose]?
+    private(set) var presenting = false
+    var isRunning: Bool { camera != nil }
     var isSpeaking: (() -> Bool)?
     var silence: (() -> Void)?
     var onStatus: ((String) -> Void)?
@@ -111,6 +116,8 @@ final class AirDeckController {
             Task { @MainActor in self?.feed(pose, current) }
         }
         self.camera = camera
+        recognizer.template = settings.handTemplate
+        recognizer.presenting = presenting
         status = "kamera açılıyor"
         camera.start { [weak self] ok in
             Task { @MainActor in
@@ -121,8 +128,42 @@ final class AirDeckController {
         }
     }
 
+    func setPresenting(_ on: Bool) {
+        presenting = on
+        recognizer.presenting = on
+        if on { ring.hide(); closeList() }
+        if camera != nil { status = on ? "sunum modu ✓ Açık elini sağa savur: sonraki, sola: önceki" : "açık ✓ Açık avuç: panel, iki parmak: şarkı listesi" }
+    }
+
+    /// Three seconds to get ready, then two seconds of holding still.
+    func teach(_ progress: (String) -> Void) async -> String {
+        guard camera != nil, lesson == nil else { return "Önce AirDeck'i aç, sonra yeniden dene." }
+        for left in stride(from: 3, to: 0, by: -1) {
+            progress("Hareketini göster: \(left)…")
+            try? await Task.sleep(nanoseconds: 1_000_000_000)
+        }
+        progress("Sabit tut…")
+        lesson = []
+        try? await Task.sleep(nanoseconds: 2_200_000_000)
+        let poses = lesson ?? []
+        lesson = nil
+        switch HandTemplate.learn(poses) {
+        case .success(let template):
+            settings.handTemplate = template
+            recognizer.template = template
+            return "Öğrendim ✓ Bu şekli yarım saniye sabit tutunca seçtiğin işlem çalışır."
+        case .failure(let problem): return problem.text
+        }
+    }
+
+    func forgetGesture() {
+        settings.handTemplate = nil
+        recognizer.template = nil
+    }
+
     func stop() {
         epoch += 1
+        lesson = nil
         camera?.stop()
         camera = nil
         recognizer = AirDeckRecognizer()
@@ -133,9 +174,15 @@ final class AirDeckController {
 
     private func feed(_ pose: HandPose?, _ current: Int) {
         guard current == epoch, camera != nil else { return }
+        if lesson != nil {
+            if let pose { lesson?.append(pose) }
+            return
+        }
         for event in recognizer.feed(pose, now: ProcessInfo.processInfo.systemUptime, speaking: isSpeaking?() ?? false) {
             switch event {
             case .stop: silence?()
+            case .swiped(let next): run(next ? .nextSlide : .previousSlide)
+            case .taught: performTaught?()
             case .opened: ring.show(AirDeckSlot.allCases.map { ($0, settings.airDeckAction($0)) })
             case .moved(let slot): ring.highlight(slot, chosen: false)
             case .selected(let slot):
@@ -191,7 +238,7 @@ final class AirDeckController {
         }
     }
 
-    private func run(_ action: AirDeckAction) {
+    func run(_ action: AirDeckAction) {
         if action == .list {
             _ = recognizer.openList(now: ProcessInfo.processInfo.systemUptime)
             openList()
@@ -266,7 +313,7 @@ final class AirDeckListPanel {
     func show(_ list: DeckList, busy: Bool = false) {
         if panel == nil { panel = build() }
         title.stringValue = list.title + (list.rows.count > DeckList.visible ? "  (\(list.index + 1)/\(list.rows.count))" : "")
-        hint.stringValue = busy ? "Açılıyor…" : "Aşağı / yukarı: kaydır   ·   Yumruk: seç   ·   Sola: geri"
+        hint.stringValue = busy ? "Açılıyor…" : "Bitişik parmak, eğ / kaldır: kaydır · Sağa savur: seç · Sola savur: geri"
         let window = Array(list.window)
         for i in rows.indices {
             let row = window.indices.contains(i) ? window[i] : nil

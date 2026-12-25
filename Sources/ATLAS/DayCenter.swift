@@ -79,11 +79,18 @@ final class DayCenter {
         for event in EventReminder.due(events, now: now, leadMinutes: lead, announced: announced) {
             announced.insert(EventReminder.key(event))
             let text = EventReminder.text(event, now: now)
-            chat.append("HATIRLATMA", text)
-            guard !(settings.quietNights && EventReminder.isQuiet(now: now, timeZone: .current)) else { continue }
-            NSSound(named: "Glass")?.play()
-            await voice.announce(text, waitUpTo: 60)
+            await speakUp(text)
         }
+    }
+
+    /// Something worth telling that nobody asked for: written always, spoken outside the quiet hours.
+    func notify(_ text: String) { Task { await speakUp(text) } }
+
+    private func speakUp(_ text: String) async {
+        chat.append("HATIRLATMA", text)
+        guard !(settings.quietNights && EventReminder.isQuiet(now: Date(), timeZone: .current)) else { return }
+        NSSound(named: "Glass")?.play()
+        await voice.announce(text, waitUpTo: 60)
     }
 
     /// The user chose a reminder time: ask for calendar access now, not at some random moment.
