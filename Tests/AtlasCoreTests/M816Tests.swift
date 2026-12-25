@@ -154,13 +154,53 @@ final class M816ListTests: XCTestCase {
         XCTAssertTrue(play(&r, hand(.open, x: 0.35), 0.5, &t).isEmpty)
     }
 
-    func testLeftGoesBackOnceAndLeavingCloses() {
+    /// Fingers side by side. tilt 0: upright, 1: fingertips dropped to the knuckles, as seen by the camera.
+    private func joined(x: Double = 0.6, y: Double = 0.5, tilt: Double = 0) -> HandPose {
+        var p = hand(.open, x: x, y: y).points
+        let tips: [(HandPose.Joint, HandPose.Joint, Double)] = [(.indexTip, .indexMiddle, -0.05), (.middleTip, .middleMiddle, -0.01), (.ringTip, .ringMiddle, 0.03), (.littleTip, .littleMiddle, 0.07)]
+        for (tip, middle, dx) in tips {
+            p[tip] = HandPoint(x + dx, y + 0.42 - 0.26 * tilt)
+            p[middle] = HandPoint(x + dx, y + 0.3 - 0.08 * tilt)
+        }
+        return HandPose(points: p)
+    }
+    private func glide(_ r: inout AirDeckRecognizer, _ from: Double, _ to: Double, _ seconds: Double, _ t: inout Double, _ pose: (Double) -> HandPose) -> [AirDeckRecognizer.Event] {
+        let n = Int(seconds * 15)
+        return (1...n).flatMap { i -> [AirDeckRecognizer.Event] in
+            t += 1.0 / 15
+            return r.feed(pose(from + (to - from) * Double(i) / Double(n)), now: t)
+        }
+    }
+
+    func testTiltingTheJoinedHandScrollsAndNeverChooses() {
         var r = AirDeckRecognizer(), t = 0.0
         _ = play(&r, hand(.two), 0.8, &t)
-        _ = play(&r, hand(.open), 0.3, &t)
-        XCTAssertEqual(play(&r, hand(.open, x: 0.3), 1, &t), [.listBack])
-        XCTAssertEqual(play(&r, nil, 2.5, &t), [.listClosed])
-        XCTAssertFalse(r.isListing)
+        XCTAssertTrue(play(&r, joined(), 1, &t).isEmpty)
+        XCTAssertEqual(joined(tilt: 1).shape, .fist, "this is why a tilt is read before a fist")
+        let down = glide(&r, 0, 1, 0.3, &t) { self.joined(tilt: $0) } + play(&r, joined(tilt: 1), 1.5, &t)
+        XCTAssertGreaterThan(rows(down), 4)
+        XCTAssertTrue(down.allSatisfy { $0 == .listMoved(1) })
+        XCTAssertGreaterThanOrEqual(rows(glide(&r, 1, 0, 0.3, &t) { self.joined(tilt: $0) }), 0, "coming back does not undo")
+        XCTAssertTrue(play(&r, joined(), 1, &t).isEmpty)
+        XCTAssertLessThan(rows(play(&r, joined(y: 0.6), 1, &t)), 0)
+        // Spreading the fingers lets go; then a fist chooses.
+        XCTAssertTrue(play(&r, hand(.open), 0.3, &t).isEmpty)
+        XCTAssertEqual(play(&r, hand(.fist), 0.4, &t), [.listSelected])
+    }
+
+    func testSweepsInTheListGoBackAndChoose() {
+        for flat in [true, false] {
+            var r = AirDeckRecognizer(), t = 0.0
+            let pose = { (x: Double) in flat ? self.joined(x: x) : self.hand(.open, x: x) }
+            _ = play(&r, hand(.two), 0.8, &t)
+            _ = play(&r, pose(0.6), 0.5, &t)
+            XCTAssertEqual(glide(&r, 0.6, 0.1, 0.4, &t, pose), [.listBack])
+            XCTAssertEqual(glide(&r, 0.1, 0.6, 0.4, &t, pose), [], "the way back is not a sweep")
+            XCTAssertEqual(play(&r, pose(0.6), 0.8, &t), [])
+            XCTAssertEqual(glide(&r, 0.6, 1.1, 0.4, &t, pose), [.listSelected])
+            XCTAssertEqual(play(&r, nil, 2.5, &t), [.listClosed])
+            XCTAssertFalse(r.isListing)
+        }
     }
 
     func testRingSlotOpensTheListWithoutChoosingARow() {

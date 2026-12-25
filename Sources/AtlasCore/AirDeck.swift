@@ -39,6 +39,25 @@ public struct HandPose: Equatable, Sendable {
         return (HandPoint((thumb.x + index.x) / 2, (thumb.y + index.y) / 2), thumb.distance(index) / palm)
     }
 
+    /// Middle of the four fingertips and how far they are spread, compared with the knuckles. Joined fingers: about 1 or less.
+    var tips: (point: HandPoint, spread: Double)? {
+        let joints: [Joint] = [.indexTip, .middleTip, .ringTip, .littleTip]
+        let found = joints.compactMap { points[$0] }
+        guard found.count == 4, let index = points[.indexBase], let little = points[.littleBase] else { return nil }
+        let width = max(index.distance(little), 1e-6)
+        return (HandPoint(found.reduce(0) { $0 + $1.x } / 4, found.reduce(0) { $0 + $1.y } / 4), found[0].distance(found[3]) / width)
+    }
+
+    /// Four straight fingers side by side.
+    var isFlat: Bool {
+        guard let wrist = points[.wrist], let tips, tips.spread < 1.05 else { return false }
+        let fingers: [(Joint, Joint)] = [(.indexMiddle, .indexTip), (.middleMiddle, .middleTip), (.ringMiddle, .ringTip), (.littleMiddle, .littleTip)]
+        return fingers.allSatisfy { pair in
+            guard let m = points[pair.0], let t = points[pair.1] else { return false }
+            return t.distance(wrist) > m.distance(wrist) * 1.12
+        }
+    }
+
     public var shape: Shape {
         guard let wrist = points[.wrist], palm > 0 else { return .other }
         let fingers: [(Joint, Joint)] = [(.indexMiddle, .indexTip), (.middleMiddle, .middleTip), (.ringMiddle, .ringTip), (.littleMiddle, .littleTip)]
@@ -134,6 +153,8 @@ public struct AirDeckRecognizer {
     private var wentBack = false
     /// Thumb and index held together: the list follows the fingertips.
     private var pinch: (start: HandPoint, anchor: Double, since: Double, moved: Bool)?
+    /// Joined fingers: where the fingertips and the palm size were when it began. Tilting away from there scrolls.
+    private var flat: (start: Double, palm: Double)?
     public private(set) var slot: AirDeckSlot = .center
     private var origin: HandPoint?
     private var still: (point: HandPoint, since: Double)?
@@ -158,10 +179,10 @@ public struct AirDeckRecognizer {
     public init() {}
 
     public mutating func feed(_ pose: HandPose?, now: Double, speaking: Bool = false) -> [Event] {
-        guard let pose, pose.palm >= Self.minimumPalm, let center = pose.center else {
+        guard let pose, pose.palm >= (isListing ? 0.04 : Self.minimumPalm), let center = pose.center else {
             still = nil
             fistSince = nil
-            if now - lastSeen > 0.4 { path = []; sweepBlocked = false; taughtSince = nil; taughtDone = false }
+            if now - lastSeen > 0.4 { path = []; sweepBlocked = false; flat = nil; taughtSince = nil; taughtDone = false }
             if now - lastSeen > Self.lostAfter {
                 needsRelease = false
                 if isOpen { return close(release: false) }
@@ -192,7 +213,7 @@ public struct AirDeckRecognizer {
     /// An open hand that crosses 1.6 palm lengths sideways within 0.7 seconds. The way back does not count:
     /// the hand has to rest, close or leave the picture first.
     private mutating func sweep(_ shape: HandPose.Shape, _ center: HandPoint, _ palm: Double, _ now: Double) -> [Event] {
-        guard shape != .fist, shape != .two, shape == .open || !path.isEmpty else { path = []; if shape == .fist { sweepBlocked = false }; return [] }
+        guard shape != .fist, shape != .two, shape == .open || flat != nil || !path.isEmpty else { path = []; if shape == .fist { sweepBlocked = false }; return [] }
         path.append((center, now))
         path.removeAll { now - $0.at > 0.7 }
         if sweepBlocked {
@@ -287,6 +308,9 @@ public struct AirDeckRecognizer {
         selected = true // a fist that opened the list must not choose its first row
         wentBack = false
         pinch = nil
+        flat = nil
+        path = []
+        sweepBlocked = false
         lastUse = now
         lastStep = now
         return [.listOpened]
@@ -298,6 +322,9 @@ public struct AirDeckRecognizer {
     private mutating func closeList() -> [Event] {
         isListing = false
         pinch = nil
+        flat = nil
+        path = []
+        sweepBlocked = false
         origin = nil
         fistSince = nil
         selected = false
@@ -309,23 +336,38 @@ public struct AirDeckRecognizer {
     /// Finger travel for one row, in palm lengths: about two centimetres.
     static let rowTravel = 0.22
 
-    /// Pinch and move a little: the list follows. A short pinch or a fist chooses. An open hand can move freely;
-    /// only a clear move to the left goes back.
+    /// Joined fingers: tilt the hand forward to go down, lift it to go up, back to the start to rest.
+    /// Pinch and move a little: the list follows. Sweep left: back. Sweep right, a short pinch or a fist: choose.
     private mutating func browse(_ pose: HandPose, _ shape: HandPose.Shape, _ center: HandPoint, _ now: Double) -> [Event] {
         let palm = pose.palm
+        // A hand tilted towards the camera looks like a fist, so it is read first and never chooses.
+        if let held = flat {
+            if let tips = pose.tips, shape != .two, !(shape == .open && tips.spread > 1.3) {
+                lastUse = now
+                if let event = sweep(shape, center, held.palm, now).first, case .swiped(let right) = event {
+                    flat = nil
+                    return [right ? .listSelected : .listBack]
+                }
+                let dy = (tips.point.y - held.start) / held.palm, reach = abs(dy)
+                guard reach > 0.3, now - lastStep >= (reach < 0.7 ? 0.4 : reach < 1.2 ? 0.2 : 0.1) else { return [] }
+                lastStep = now
+                return [.listMoved(dy < 0 ? 1 : -1)]
+            }
+            flat = nil
+        }
         if shape == .fist {
             pinch = nil
+            path = []
             guard let since = fistSince else { fistSince = now; return [] }
             guard !selected, now - since >= Self.holdFist else { return [] }
             selected = true
             lastUse = now
-            origin = nil // the next page starts from wherever the hand opens
             return [.listSelected]
         }
         fistSince = nil
         if let tips = pose.pinch, tips.gap < (pinch == nil ? Self.pinchOn : Self.pinchOff) {
             selected = false
-            origin = nil
+            path = []
             lastUse = now
             guard var held = pinch else { pinch = (tips.point, tips.point.y, now, false); return [] }
             defer { pinch = held }
@@ -357,17 +399,17 @@ public struct AirDeckRecognizer {
                 return [.listSelected]
             }
         }
-        guard shape == .open else { return now - lastUse > 12 ? closeList() : [] }
+        guard shape == .open || pose.isFlat || !path.isEmpty else { return now - lastUse > 12 ? closeList() : [] }
         selected = false
-        guard let origin else { self.origin = center; return [] }
-        let dx = (center.x - origin.x) / palm, dy = (center.y - origin.y) / palm
-        if dx < -1.3, abs(dx) > abs(dy) {
-            guard !wentBack else { return [] }
-            wentBack = true
+        if let event = sweep(shape, center, palm, now).first, case .swiped(let right) = event {
             lastUse = now
-            return [.listBack]
+            return [right ? .listSelected : .listBack]
         }
-        if abs(dx) < 0.8 { wentBack = false }
+        if !sweepBlocked, pose.isFlat, let tips = pose.tips {
+            flat = (tips.point.y, palm)
+            lastUse = now
+            return []
+        }
         return now - lastUse > 12 ? closeList() : []
     }
 
