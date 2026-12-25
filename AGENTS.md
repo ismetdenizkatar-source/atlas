@@ -15,7 +15,7 @@ Dosya ya da alan üzerinde çalışmaya başlayınca buraya bir satır ekle, bit
 
 | Alan | Kimde | Not |
 |---|---|---|
-| — | — | Şu an kimse çalışmıyor |
+| AirDeck liste hareketi (M9.5) | Claude | m9-5-parmak dalı |
 
 ## Değişmez kurallar
 - Yan etkisi olan her işlem (tıklama, yazma, uygulama kapatma, sayfa açma/okuma, hafızaya yazma) kullanıcı onayıyla yapılır; onay pencerelerinde varsayılan düğme "Vazgeç"tir.

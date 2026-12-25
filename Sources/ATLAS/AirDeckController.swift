@@ -313,7 +313,7 @@ final class AirDeckListPanel {
     func show(_ list: DeckList, busy: Bool = false) {
         if panel == nil { panel = build() }
         title.stringValue = list.title + (list.rows.count > DeckList.visible ? "  (\(list.index + 1)/\(list.rows.count))" : "")
-        hint.stringValue = busy ? "Açılıyor…" : "Bitişik parmak, eğ / kaldır: kaydır · Sağa savur: seç · Sola savur: geri"
+        hint.stringValue = busy ? "Açılıyor…" : "☝️ yukarı · ✌️ aşağı · Yumruk: seç · Sola savur: geri"
         let window = Array(list.window)
         for i in rows.indices {
             let row = window.indices.contains(i) ? window[i] : nil

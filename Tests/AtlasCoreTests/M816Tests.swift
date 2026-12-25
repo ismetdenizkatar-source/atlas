@@ -62,7 +62,7 @@ final class M816SongTests: XCTestCase {
 }
 
 final class M816ListTests: XCTestCase {
-    private func hand(_ shape: HandPose.Shape, x: Double = 0.6, y: Double = 0.5) -> HandPose {
+    private func hand(_ shape: HandPose.Shape, x: Double = 0.6, y: Double = 0.5, up: Set<Int>? = nil) -> HandPose {
         var p: [HandPose.Joint: HandPoint] = [.wrist: HandPoint(x, y)]
         let fingers: [(HandPose.Joint, HandPose.Joint, HandPose.Joint, Double)] = [
             (.indexBase, .indexMiddle, .indexTip, -0.06), (.middleBase, .middleMiddle, .middleTip, -0.01),
@@ -70,7 +70,7 @@ final class M816ListTests: XCTestCase {
         for (i, f) in fingers.enumerated() {
             p[f.0] = HandPoint(x + f.3, y + 0.2)
             p[f.1] = HandPoint(x + f.3 * 1.2, y + 0.3)
-            let straight = shape == .open || (shape == .two && i < 2)
+            let straight = up?.contains(i) ?? (shape == .open || (shape == .two && i < 2))
             p[f.2] = HandPoint(x + f.3 * (straight ? 1.6 : 1), y + (straight ? 0.42 : 0.18))
         }
         return HandPose(points: p)
@@ -172,20 +172,45 @@ final class M816ListTests: XCTestCase {
         }
     }
 
-    func testTiltingTheJoinedHandScrollsAndNeverChooses() {
+    private var one: HandPose { hand(.other, up: [0]) }
+
+    func testOneFingerGoesUpTwoFingersGoDown() {
+        var r = AirDeckRecognizer(), t = 0.0
+        XCTAssertEqual(play(&r, hand(.two), 2, &t), [.listOpened], "the ✌️ that opens the list does not scroll")
+        XCTAssertTrue(play(&r, hand(.open), 0.5, &t).isEmpty)
+        XCTAssertEqual(play(&r, hand(.two), 0.5, &t), [.listMoved(1)], "a short look is one row")
+        XCTAssertTrue(play(&r, hand(.open), 0.4, &t).isEmpty)
+        XCTAssertEqual(play(&r, one, 0.5, &t), [.listMoved(-1)])
+        let run = play(&r, hand(.two), 5, &t)
+        XCTAssertGreaterThan(rows(run), 20, "holding runs, faster after a while")
+        XCTAssertTrue(run.allSatisfy { $0 == .listMoved(1) })
+        XCTAssertEqual(play(&r, hand(.fist), 0.5, &t), [.listSelected])
+    }
+
+    func testOneFingerRightAfterOpeningAndPointingAtTheFloor() {
         var r = AirDeckRecognizer(), t = 0.0
         _ = play(&r, hand(.two), 0.8, &t)
-        XCTAssertTrue(play(&r, joined(), 1, &t).isEmpty)
-        XCTAssertEqual(joined(tilt: 1).shape, .fist, "this is why a tilt is read before a fist")
-        let down = glide(&r, 0, 1, 0.3, &t) { self.joined(tilt: $0) } + play(&r, joined(tilt: 1), 1.5, &t)
-        XCTAssertGreaterThan(rows(down), 4)
-        XCTAssertTrue(down.allSatisfy { $0 == .listMoved(1) })
-        XCTAssertGreaterThanOrEqual(rows(glide(&r, 1, 0, 0.3, &t) { self.joined(tilt: $0) }), 0, "coming back does not undo")
-        XCTAssertTrue(play(&r, joined(), 1, &t).isEmpty)
-        XCTAssertLessThan(rows(play(&r, joined(y: 0.6), 1, &t)), 0)
-        // Spreading the fingers lets go; then a fist chooses.
-        XCTAssertTrue(play(&r, hand(.open), 0.3, &t).isEmpty)
-        XCTAssertEqual(play(&r, hand(.fist), 0.4, &t), [.listSelected])
+        XCTAssertEqual(play(&r, one, 0.5, &t), [.listMoved(-1)])
+        let floor = HandPose(points: one.points.mapValues { HandPoint($0.x, 1 - $0.y) })
+        XCTAssertEqual(play(&r, floor, 0.5, &t), [.listMoved(1)])
+    }
+
+    func testChangingShapeAndBadPicturesDoNotAddRows() {
+        var r = AirDeckRecognizer(), t = 0.0
+        _ = play(&r, hand(.two), 0.8, &t)
+        _ = play(&r, hand(.open), 0.5, &t)
+        // Closing the hand passes through two and one finger for a moment.
+        XCTAssertEqual(play(&r, hand(.two), 0.14, &t) + play(&r, one, 0.14, &t) + play(&r, hand(.fist), 0.5, &t), [.listSelected])
+        _ = play(&r, hand(.open), 0.5, &t)
+        XCTAssertEqual(play(&r, hand(.two), 0.3, &t) + play(&r, hand(.other, up: [0, 2]), 0.07, &t) + play(&r, hand(.two), 0.2, &t), [.listMoved(1)])
+    }
+
+    func testRealFistAndScissorsDirections() {
+        XCTAssertNil(hand(.fist).listDirection)
+        XCTAssertNil(hand(.open).listDirection)
+        XCTAssertNil(pinch().listDirection)
+        XCTAssertEqual(hand(.two).listDirection, 1)
+        XCTAssertEqual(one.listDirection, -1)
     }
 
     func testSweepsInTheListGoBackAndChoose() {
