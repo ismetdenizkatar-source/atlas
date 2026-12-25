@@ -73,6 +73,66 @@ final class PiperSpeaker: NSObject, Speaker, AVAudioPlayerDelegate {
         fallback.onGreetingStart = { [weak self] in self?.onGreetingStart?() }
     }
 
+    // MARK: Online voice (optional)
+
+    static let cloudKeyStore = KeychainSecretStore(account: "google-tts-key")
+    let meter = CloudMeter(defaults: .standard)
+    /// A private conversation is spoken on the Mac only.
+    var isPrivate: (() -> Bool)?
+    private var cloudKey: String??
+    private var cloudPausedUntil = Date.distantPast
+    var hasCloudKey: Bool { currentCloudKey != nil }
+
+    private var currentCloudKey: String? {
+        if let cloudKey { return cloudKey }
+        let key = Self.cloudKeyStore.read()
+        cloudKey = .some(key)
+        return key
+    }
+
+    private var usesCloud: Bool {
+        settings.cloudVoice && Date() >= cloudPausedUntil && isPrivate?() != true && currentCloudKey != nil
+    }
+
+    private func askCloud(_ text: String, key: String) async -> Result<Data, CloudVoice.Failure> {
+        guard meter.spend(text) else { return .failure(.limit) }
+        guard let (data, response) = try? await session.data(for: CloudVoice.request(text, key: key, speed: settings.speed)),
+              let status = (response as? HTTPURLResponse)?.statusCode else { return .failure(.offline) }
+        return CloudVoice.audio(data, status: status)
+    }
+
+    /// nil: speak this part with the voice on the Mac. After a failure Google is left alone for a while, so replies stay quick.
+    private func cloudAudio(_ text: String) async -> Data? {
+        guard usesCloud, let key = currentCloudKey else { return nil }
+        switch await askCloud(text, key: key) {
+        case .success(let audio): return audio
+        case .failure(let failure):
+            guard !Task.isCancelled else { return nil }
+            cloudPausedUntil = Date().addingTimeInterval(failure == .offline ? 60 : 1800)
+            onFallback?(failure.text + " Şimdilik Mac'teki sesle konuşuyorum.")
+            return nil
+        }
+    }
+
+    /// Tries the pasted key with one word before storing it. nil: stored and selected.
+    func saveCloudKey(_ typed: String) async -> String? {
+        let key = typed.trimmingCharacters(in: .whitespacesAndNewlines)
+        if case .failure(let failure) = await askCloud("Merhaba.", key: key) { return failure.text }
+        do { try Self.cloudKeyStore.write(key) } catch { return "Anahtar, Anahtar Zinciri'ne kaydedilemedi." }
+        cloudKey = .some(key)
+        cloudPausedUntil = .distantPast
+        settings.cloudVoice = true
+        prepareGreeting()
+        return nil
+    }
+
+    func removeCloudKey() {
+        try? Self.cloudKeyStore.delete()
+        cloudKey = .some(nil)
+        settings.cloudVoice = false
+        prepareGreeting()
+    }
+
     var isInstalled: Bool { paths.isInstalled(fileExists: FileManager.default.fileExists(atPath:)) }
 
     // Only the fixed acknowledgement is cached. User audio and replies
@@ -86,22 +146,27 @@ final class PiperSpeaker: NSObject, Speaker, AVAudioPlayerDelegate {
     var onGreetingStart: (() -> Void)?
 
     private var greetingTone: VoiceTone = .natural
+    private var greetingCloud = false
+    private var wantsCloud: Bool { settings.cloudVoice && hasCloudKey }
 
     func prepareGreeting() {
-        guard isInstalled, preparingGreeting == nil else { return }
+        let cloud = wantsCloud
+        guard isInstalled || cloud, preparingGreeting == nil else { return }
         let voice = settings.voice, speed = settings.speed, tone = settings.tone, epoch = serverEpoch
-        if greeting?.voice == voice, greeting?.speed == speed, greetingTone == tone { return }
+        if greeting?.voice == voice, greeting?.speed == speed, greetingTone == tone, greetingCloud == cloud { return }
         preparingGreeting = Task { [weak self] in
             guard let self, !Task.isCancelled else { return }
             defer { if self.serverEpoch == epoch { self.preparingGreeting = nil } }
-            guard await self.ensureServer(), !Task.isCancelled,
+            let ready = cloud ? true : await self.ensureServer()
+            guard ready, !Task.isCancelled, self.wantsCloud == cloud,
                   self.settings.voice == voice, self.settings.speed == speed, self.settings.tone == tone,
-                  let data = await self.synthesize(VoiceLoop.efendim),
+                  let data = cloud ? await self.cloudAudio(VoiceLoop.efendim) : await self.piperAudio(VoiceLoop.efendim),
                   !Task.isCancelled, self.serverEpoch == epoch,
                   let audio = try? AVAudioPlayer(data:data),
                   audio.duration.isFinite, audio.duration > 0, audio.duration < 4 else { return }
             self.greeting = (voice,speed,data)
             self.greetingTone = tone
+            self.greetingCloud = cloud
         }
     }
 
@@ -111,20 +176,21 @@ final class PiperSpeaker: NSObject, Speaker, AVAudioPlayerDelegate {
         stopped = false
         onSpeech?(text)
         if text == VoiceLoop.efendim {
-            if let greeting, greeting.voice == settings.voice, greeting.speed == settings.speed, greetingTone == settings.tone,
+            if let greeting, greeting.voice == settings.voice, greeting.speed == settings.speed, greetingTone == settings.tone, greetingCloud == wantsCloud,
                await play(greeting.data, greeting:true) { return }
             guard turn == generation, !stopped else { return }
             prepareGreeting()
             await speakWithMac(text)
             return
         }
-        if let title = SpeechText.englishTitle(text) {
+        if !usesCloud, let title = SpeechText.englishTitle(text) {
             await speakWithMac(title, language: "en-US")
             return
         }
         let chunks = SpeechText.chunks(text)
         guard !chunks.isEmpty else { return }
-        guard await ensureServer() else {
+        let ready = usesCloud ? true : await ensureServer()
+        guard ready else {
             if turn == generation, !stopped { await speakWithMac(text) }
             return
         }
@@ -232,6 +298,14 @@ final class PiperSpeaker: NSObject, Speaker, AVAudioPlayerDelegate {
     }
 
     private func synthesize(_ chunk: String) async -> Data? {
+        if usesCloud {
+            if let audio = await cloudAudio(chunk) { return audio }
+            guard !Task.isCancelled, await ensureServer() else { return nil }
+        }
+        return await piperAudio(chunk)
+    }
+
+    private func piperAudio(_ chunk: String) async -> Data? {
         let request = PiperRequest.synthesize(text: chunk, voice: settings.voice, speed: settings.speed, tone: settings.tone, port: PiperPaths.port)
         guard let result = try? await session.data(for: request),
               (result.1 as? HTTPURLResponse)?.statusCode == 200,

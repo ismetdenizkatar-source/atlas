@@ -42,6 +42,9 @@ final class SettingsWindowController: NSWindowController, NSTableViewDataSource,
     private var slotPopups: [AirDeckSlot: NSPopUpButton] = [:]
     private let eventPopup = NSPopUpButton()
     private let quietCheckbox = NSButton(checkboxWithTitle: "23.00–08.00 arasında yalnızca yazıyla hatırlat", target: nil, action: nil)
+    private let cloudField = NSSecureTextField()
+    private let cloudLabel = NSTextField(wrappingLabelWithString: "")
+    var speaker: PiperSpeaker?
     private let githubField = NSSecureTextField()
     private let githubLabel = NSTextField(wrappingLabelWithString: "")
     private let buildsCheckbox = NSButton(checkboxWithTitle: "Ana daldaki bir derleme bozulursa haber ver", target: nil, action: nil)
@@ -129,7 +132,7 @@ final class SettingsWindowController: NSWindowController, NSTableViewDataSource,
         let links = NSStackView(views: [button("Anahtar oluştur", #selector(openKeys)), button("Bakiye", #selector(openBilling))])
         links.spacing = 8
 
-        voicePopup.addItems(withTitles: VoiceChoice.allCases.map(\.displayName))
+        voicePopup.addItems(withTitles: VoiceChoice.allCases.map(\.displayName) + [CloudVoice.title])
         voicePopup.target = self
         voicePopup.action = #selector(voiceChanged)
         speedPopup.addItems(withTitles: VoiceSpeed.allCases.map(\.displayName))
@@ -213,8 +216,9 @@ final class SettingsWindowController: NSWindowController, NSTableViewDataSource,
             self.refreshSpeaker()
             if ok { self.onListenChanged?() } else { self.speakerLabel.stringValue = "Kurulum tamamlanamadı. Son mesaj: \(last)" }
         }
+        cloudField.placeholderString = "AIza…"
         githubField.placeholderString = "github_pat_…"
-        for small in [githubLabel, gestureLabel, airDeckLabel, speakerLabel, permissionLabel, updateLabel] {
+        for small in [cloudLabel, githubLabel, gestureLabel, airDeckLabel, speakerLabel, permissionLabel, updateLabel] {
             small.font = .systemFont(ofSize: 12)
             small.textColor = .secondaryLabelColor
         }
@@ -246,7 +250,10 @@ final class SettingsWindowController: NSWindowController, NSTableViewDataSource,
                        launchCheckbox, briefingCheckbox,
                        label("Takvim hatırlatması"), row([NSTextField(labelWithString: "Etkinlikten önce haber ver:"), eventPopup]), quietCheckbox,
                        note("Alarmlar ve zamanlayıcılar gece de çalar. Mac uykudaysa hiçbiri çalmaz.")],
-            .voice: [label("Ses"), voiceRow, voiceButtons, installLabel, label("Ses düzeyi"), volumeSlider],
+            .voice: [label("Ses"), voiceRow, voiceButtons, installLabel, label("Ses düzeyi"), volumeSlider,
+                     label("Google sesi: Achird (isteğe bağlı)"), cloudField,
+                     row([button("Anahtarı Kaydet", #selector(saveCloud)), button("Kaldır", #selector(removeCloud)), button("1. Hizmeti aç", #selector(openCloudService)), button("2. Anahtar oluştur", #selector(openCloudKeys))]), cloudLabel,
+                     note("Seçiliyken ATLAS'ın söylediği cümleler sese çevrilmek için Google'a gider; senin ses kaydın gitmez. İnternet yoksa ya da konuşma gizliyse Mac'teki ses konuşur. ATLAS ayda 900 bin karakterde durur, böylece Google'ın ücretsiz bir milyonu aşılmaz. Tonlama ayarı bu seste etkisizdir.")],
             .listening: [label("Dinleme (Whisper)"), listenRow, listenInstallButton, listenLabel, noiseCheckbox, secondsRow,
                          label("Uyandırma"), wakeCheckbox, wakeInstallButton, wakeLabel,
                          label("Ses profili (isteğe bağlı)"), onlyMeCheckbox, guestCheckbox, speakerButtons, speakerLabel],
@@ -270,7 +277,7 @@ final class SettingsWindowController: NSWindowController, NSTableViewDataSource,
                      note("Örneğin 👍 ya da 🤙. Yalnızca parmak noktalarının konumu saklanır, görüntü saklanmaz. Hiçbir onay penceresini onaylayamaz."),
                      label("AirDeck: sunum"), note("“Sunum modunu aç” de ya da menüden seç. Açık elini sağa savur: sonraki slayt, sola savur: önceki. Panel ekrana gelmez. Keynote ve PowerPoint'te çalışır.")],
             .privacy: [label("Mac'inden ne çıkar?"),
-                       note("Ses kaydın çıkmaz: tanıma ve konuşma bu Mac'te yapılır. Yazıya dönen isteğin ve ilgili hafıza kayıtları cevap için Claude'a gider. Şarkı adı Apple kataloğunda aranır. Proje takibi GitHub'dan yalnızca okur. Ekran görüntüsü yalnızca onaylarsan gönderilir."),
+                       note("Ses kaydın çıkmaz: tanıma bu Mac'te yapılır. Google sesini seçersen ATLAS'ın söylediği cümleler Google'a gider; seçmezsen konuşma da Mac'te yapılır. Yazıya dönen isteğin ve ilgili hafıza kayıtları cevap için Claude'a gider. Şarkı adı Apple kataloğunda aranır. Proje takibi GitHub'dan yalnızca okur. Ekran görüntüsü yalnızca onaylarsan gönderilir."),
                        label("Ses profili"), note("Yalnızca bu Mac'te sayısal bir parmak izi olarak durur, kayıt saklanmaz. Hiçbir işlemi tek başına onaylamaz."),
                        label("Teşhis"), note("Sağlık bilgisi konuşma metni içermez.")],
             .permissions: [label("macOS izinleri"), permissionLabel] + permissionButtons,
@@ -492,7 +499,7 @@ final class SettingsWindowController: NSWindowController, NSTableViewDataSource,
         keyField.stringValue = ""
         keyState.stringValue = settings.hasKey ? "Kayıtlı ✓ (değiştirmek için yenisini yapıştır)" : "Henüz anahtar yok"
         result.stringValue = ""
-        voicePopup.selectItem(at: VoiceChoice.allCases.firstIndex(of: settings.voice) ?? 0)
+        refreshCloud()
         speedPopup.selectItem(at: VoiceSpeed.allCases.firstIndex(of: settings.speed) ?? 1)
         tonePopup.selectItem(at: VoiceTone.allCases.firstIndex(of: settings.tone) ?? 0)
         modePopup.selectItem(at: VoiceMode.allCases.firstIndex(of: settings.voiceMode) ?? 0)
@@ -585,6 +592,31 @@ final class SettingsWindowController: NSWindowController, NSTableViewDataSource,
     @objc private func forgetGesture() {
         airDeck?.forgetGesture()
         gestureLabel.stringValue = "Hareket silindi."
+    }
+
+    private func refreshCloud() {
+        voicePopup.selectItem(at: settings.cloudVoice ? VoiceChoice.allCases.count : VoiceChoice.allCases.firstIndex(of: settings.voice) ?? 0)
+        cloudLabel.stringValue = speaker?.hasCloudKey == true ? "Anahtar kayıtlı ✓ " + (speaker?.meter.summary ?? "") : "Anahtar yok."
+    }
+
+    @objc private func openCloudService() { NSWorkspace.shared.open(URL(string: "https://console.cloud.google.com/apis/library/texttospeech.googleapis.com")!) }
+    @objc private func openCloudKeys() { NSWorkspace.shared.open(URL(string: "https://console.cloud.google.com/apis/credentials")!) }
+
+    @objc private func saveCloud() {
+        let typed = cloudField.stringValue
+        guard !typed.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, let speaker else { return }
+        cloudLabel.stringValue = "Deniyorum…"
+        Task { @MainActor in
+            let problem = await speaker.saveCloudKey(typed)
+            self.cloudField.stringValue = ""
+            self.refreshCloud()
+            if let problem { self.cloudLabel.stringValue = problem } else { self.onTestVoice?() }
+        }
+    }
+
+    @objc private func removeCloud() {
+        speaker?.removeCloudKey()
+        refreshCloud()
     }
 
     @objc private func openProjects() { projects?.edit() }
@@ -709,7 +741,16 @@ final class SettingsWindowController: NSWindowController, NSTableViewDataSource,
     }
 
     @objc private func voiceChanged() {
-        settings.voice = VoiceChoice.allCases[max(0, voicePopup.indexOfSelectedItem)]
+        let choice = max(0, voicePopup.indexOfSelectedItem)
+        if VoiceChoice.allCases.indices.contains(choice) {
+            settings.voice = VoiceChoice.allCases[choice]
+            settings.cloudVoice = false
+        } else if speaker?.hasCloudKey == true {
+            settings.cloudVoice = true
+        } else {
+            refreshCloud()
+            cloudLabel.stringValue = "Bu ses için önce aşağıdaki iki adımı yapıp anahtarı kaydet."
+        }
         settings.speed = VoiceSpeed.allCases[max(0, speedPopup.indexOfSelectedItem)]
         settings.tone = VoiceTone.allCases[max(0, tonePopup.indexOfSelectedItem)]
         settings.voiceMode = VoiceMode.allCases[max(0, modePopup.indexOfSelectedItem)]

@@ -75,6 +75,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             self.airDeckItem?.state = self.settings.airDeck ? .on : .off
             self.airDeck.refresh()
         }
+        voice.speaker.isPrivate = { [weak self] in self?.chat.conversation?.privateMode ?? false }
+        settingsWindow.speaker = voice.speaker
         settingsWindow.onTestVoice = { [weak self] in self?.voice.testVoice() }
         settingsWindow.onVoiceInstalled = { [weak self] in
             self?.voice.speaker.shutdown()

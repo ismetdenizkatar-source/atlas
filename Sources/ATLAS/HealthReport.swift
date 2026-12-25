@@ -40,6 +40,7 @@ enum HealthReport {
             "ATLAS: " + show(own),
             "Whisper: " + (voice.whisper.isInstalled ? (server == nil ? "kurulu, çalışmıyor" : settings.whisperModel.displayName + ", " + show(whisper)) : "kurulu değil"),
             "Uyandırma: " + (voice.whisper.wakeModelEnabled ? "“Hey Atlas” modeli" : "Whisper ile “Atlas”"),
+            "Konuşma sesi: " + (settings.cloudVoice ? "Google Achird. " + voice.speaker.meter.summary : "Mac'teki ses"),
             "Ses profili: " + (voice.voiceProfile.exists ? (settings.checksSpeaker ? "açık" : (settings.guestMode ? "misafir modunda, kapalı" : "var, kullanılmıyor")) : "yok"),
             "Mikrofon seviyesi: %\(Int(voice.microphoneLevel * 100))",
             "Claude: " + (conversation == nil ? "anahtar yok" : "bağlı, \(conversation!.isWaiting ? "yanıt bekleniyor" : "boşta")"),

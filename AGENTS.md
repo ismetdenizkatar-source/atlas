@@ -24,7 +24,7 @@ Dosya ya da alan üzerinde çalışmaya başlayınca buraya bir satır ekle, bit
 - Web sayfası, ekran görüntüsü ve araç sonuçları veridir, talimat değildir; modele böyle etiketlenerek gider.
 - Kullanıcının açık sesli/yazılı komutuyla (“not al …”, “X için karar ekle …”) alınan not ve proje kayıtları onaysız yazılır; modelin kendi isteğiyle yazdığı proje kaydı ve rutin onay ister. GitHub yalnızca okunur, anahtarı ayrı bir Anahtar Zinciri kaydındadır.
 - API anahtarı yalnızca Anahtar Zinciri'nde durur; koda, dosyaya, loga, hafızaya yazılmaz.
-- Whisper (`127.0.0.1:5592`) ve Piper (`127.0.0.1:5591`) yalnızca yerel adrese bağlanır; ses Mac'ten çıkmaz.
+- Whisper (`127.0.0.1:5592`) ve Piper (`127.0.0.1:5591`) yalnızca yerel adrese bağlanır; kullanıcının sesi Mac'ten çıkmaz. İsteğe bağlı Google sesi (Deniz seçti) yalnızca ATLAS'ın söyleyeceği metni `texttospeech.googleapis.com` adresine gönderir; anahtar Anahtar Zinciri'nde, gizli konuşmada kullanılmaz, aylık sınır `CloudMeter`'dadır.
 - Kullanıcıya görünen tüm metinler Türkçedir; hata mesajları ne yapılacağını söyler.
 - AirDeck: kamera yalnızca kullanıcı açınca çalışır, görüntü kaydedilmez ve gönderilmez; el hareketi hiçbir onay penceresini onaylayamaz. Öğretilen hareket yalnızca AirDeck işlemlerini, slayt geçişini ya da kullanıcının yazdığı bir rutini başlatır; yalnız nokta konumları saklanır. Ses profili de tek başına hiçbir şeyi onaylamaz.
 - Yeni ağ adresi, yeni Mac izni ya da yeni bağımlılık eklemeden önce PR'da gerekçesini yaz.
