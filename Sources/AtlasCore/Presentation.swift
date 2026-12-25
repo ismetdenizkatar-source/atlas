@@ -37,7 +37,7 @@ public struct HandTemplate: Codable, Equatable, Sendable {
             switch self {
             case .unseen: return "Elini yeterince göremedim. Elini kameraya yaklaştırıp ışığı aç ve yeniden dene."
             case .unsteady: return "Elin hareket etti. Şekli iki saniye sabit tutup yeniden dene."
-            case .reserved: return "Bu şekil zaten kullanılıyor (açık avuç, yumruk ya da ✌️). Başka bir şekil seç, örneğin 👍 ya da 🤙."
+            case .reserved: return "Bu şekil zaten kullanılıyor (açık avuç, yumruk ya da 👌). Başka bir şekil seç, örneğin 👍 ya da 🤙."
             }
         }
     }
@@ -64,9 +64,9 @@ public struct HandTemplate: Codable, Equatable, Sendable {
         // Shapes that already mean something stay out. A fist counts only with the thumb tucked in, so 👍 can be taught.
         let taken = good.filter { pose in
             switch pose.shape {
-            case .open, .two: return true
+            case .open, .ok: return true
             case .fist: return !thumbOut(pose)
-            case .other: return false
+            case .two, .other: return false
             }
         }
         guard taken.count * 3 < good.count else { return .failure(.reserved) }
@@ -89,7 +89,7 @@ public struct HandTemplate: Codable, Equatable, Sendable {
     }
 
     public func matches(_ pose: HandPose) -> Bool {
-        guard pose.shape != .open, pose.shape != .two, let f = Self.features(pose), let gap = Self.gap(points, f) else { return false }
+        guard pose.shape != .open, pose.shape != .ok, let f = Self.features(pose), let gap = Self.gap(points, f) else { return false }
         return gap.mean < 0.24 && gap.most < 0.55
     }
 }

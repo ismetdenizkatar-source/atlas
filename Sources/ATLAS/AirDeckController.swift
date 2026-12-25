@@ -122,7 +122,7 @@ final class AirDeckController {
         camera.start { [weak self] ok in
             Task { @MainActor in
                 guard let self, self.epoch == current else { return }
-                self.status = ok ? "açık ✓ Açık avuç: panel, iki parmak: şarkı listesi" : "kamera açılamadı"
+                self.status = ok ? "açık ✓ Açık avuç: panel, 👌: şarkı listesi" : "kamera açılamadı"
                 if !ok { self.camera = nil }
             }
         }
@@ -132,7 +132,7 @@ final class AirDeckController {
         presenting = on
         recognizer.presenting = on
         if on { ring.hide(); closeList() }
-        if camera != nil { status = on ? "sunum modu ✓ Açık elini sağa savur: sonraki, sola: önceki" : "açık ✓ Açık avuç: panel, iki parmak: şarkı listesi" }
+        if camera != nil { status = on ? "sunum modu ✓ Açık elini sağa savur: sonraki, sola: önceki" : "açık ✓ Açık avuç: panel, 👌: şarkı listesi" }
     }
 
     /// Three seconds to get ready, then two seconds of holding still.

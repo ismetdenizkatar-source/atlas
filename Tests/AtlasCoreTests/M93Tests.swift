@@ -36,7 +36,7 @@ final class M93GestureTests: XCTestCase {
     func testThumbUpAndHornsCanBeTaughtButReservedShapesCannot() throws {
         _ = try learn(hand([], thumbOut: true)).get()
         _ = try learn(hand([0, 3])).get()
-        for taken in [hand([0, 1, 2, 3], thumbOut: true), hand([]), hand([0, 1])] { XCTAssertEqual(learn(taken), .failure(.reserved)) }
+        for taken in [hand([0, 1, 2, 3], thumbOut: true), hand([])] { XCTAssertEqual(learn(taken), .failure(.reserved)) }
         XCTAssertEqual(HandTemplate.learn([]), .failure(.unseen))
         let mixed = (0..<24).map { $0 % 2 == 0 ? hand([0, 3]) : hand([], thumbOut: true) }
         XCTAssertEqual(HandTemplate.learn(mixed), .failure(.unsteady))
