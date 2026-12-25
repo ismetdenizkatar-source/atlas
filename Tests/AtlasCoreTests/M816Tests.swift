@@ -91,17 +91,67 @@ final class M816ListTests: XCTestCase {
         XCTAssertEqual(HandPose(points: p).shape, .two)
     }
 
-    func testTwoFingersOpenTheListHandScrollsFistSelects() {
+    /// 👌: thumb and index together, the other fingers loose. `y` moves the hand.
+    private func pinch(x: Double = 0.6, y: Double = 0.5, gap: Double = 0.02) -> HandPose {
+        var p = hand(.open, x: x, y: y).points
+        p[.indexTip] = HandPoint(x - 0.1, y + 0.26)
+        p[.thumbTip] = HandPoint(x - 0.1 - gap, y + 0.26)
+        return HandPose(points: p)
+    }
+    private func rows(_ events: [AirDeckRecognizer.Event]) -> Int {
+        events.reduce(0) { if case .listMoved(let n) = $1 { return $0 + n }; return $0 }
+    }
+    private func drag(_ r: inout AirDeckRecognizer, _ from: Double, _ to: Double, _ seconds: Double, _ t: inout Double) -> [AirDeckRecognizer.Event] {
+        let n = Int(seconds * 15)
+        return (1...n).flatMap { i -> [AirDeckRecognizer.Event] in
+            t += 1.0 / 15
+            return r.feed(pinch(y: from + (to - from) * Double(i) / Double(n)), now: t)
+        }
+    }
+
+    func testOpenHandDoesNotScroll() {
         var r = AirDeckRecognizer(), t = 0.0
         XCTAssertEqual(play(&r, hand(.two), 0.8, &t), [.listOpened])
-        XCTAssertTrue(play(&r, hand(.open), 0.5, &t).isEmpty)
-        let slow = play(&r, hand(.open, y: 0.36), 2, &t), fast = play(&r, hand(.open, y: 0.15), 2, &t)
-        XCTAssertTrue(slow.allSatisfy { $0 == .listMoved(1) })
-        XCTAssertGreaterThan(slow.count, 2)
-        XCTAssertGreaterThan(fast.count, slow.count * 2)
-        XCTAssertEqual(play(&r, hand(.open, y: 0.65), 0.5, &t).first, .listMoved(-1))
-        XCTAssertEqual(play(&r, hand(.fist, y: 0.65), 1, &t), [.listSelected])
-        XCTAssertTrue(play(&r, hand(.open, y: 0.65), 1, &t).isEmpty) // the next page starts still
+        for y in [0.5, 0.8, 0.2] { XCTAssertTrue(play(&r, hand(.open, y: y), 1, &t).isEmpty) }
+        XCTAssertEqual(play(&r, hand(.fist), 1, &t), [.listSelected])
+        XCTAssertTrue(play(&r, hand(.open), 1, &t).isEmpty)
+    }
+
+    func testSmallPinchMovementScrollsBothWays() {
+        var r = AirDeckRecognizer(), t = 0.0
+        _ = play(&r, hand(.two), 0.8, &t)
+        _ = play(&r, pinch(), 0.2, &t)
+        // 0.14 is two thirds of a palm: three rows.
+        XCTAssertEqual(rows(drag(&r, 0.5, 0.36, 0.5, &t)), 3)
+        XCTAssertTrue(play(&r, pinch(y: 0.36), 1, &t).isEmpty, "a resting pinch does not run on")
+        XCTAssertEqual(rows(drag(&r, 0.36, 0.5, 0.5, &t)), -3)
+        XCTAssertTrue(play(&r, hand(.open), 0.5, &t).isEmpty, "letting go after scrolling does not choose")
+    }
+
+    func testPinchHeldFarAwayKeepsScrolling() {
+        var r = AirDeckRecognizer(), t = 0.0
+        _ = play(&r, hand(.two), 0.8, &t)
+        _ = play(&r, pinch(), 0.2, &t)
+        _ = drag(&r, 0.5, 0.28, 0.4, &t)
+        XCTAssertGreaterThan(rows(play(&r, pinch(y: 0.28), 2, &t)), 8)
+    }
+
+    func testShortPinchChoosesOnceLongOneDoesNot() {
+        var r = AirDeckRecognizer(), t = 0.0
+        _ = play(&r, hand(.two), 0.8, &t)
+        _ = play(&r, hand(.open), 0.3, &t)
+        XCTAssertEqual(play(&r, pinch(), 0.27, &t) + play(&r, hand(.open), 0.5, &t), [.listSelected])
+        XCTAssertEqual(play(&r, pinch(), 1.5, &t) + play(&r, hand(.open), 0.5, &t), [])
+        // Closing the hand can look like a pinch for a moment; it must choose only once.
+        XCTAssertEqual(play(&r, pinch(), 0.2, &t) + play(&r, hand(.fist), 0.6, &t), [.listSelected])
+    }
+
+    func testPinchToTheLeftGoesBackOnce() {
+        var r = AirDeckRecognizer(), t = 0.0
+        _ = play(&r, hand(.two), 0.8, &t)
+        _ = play(&r, pinch(), 0.2, &t)
+        XCTAssertEqual(play(&r, pinch(x: 0.35), 1, &t), [.listBack])
+        XCTAssertTrue(play(&r, hand(.open, x: 0.35), 0.5, &t).isEmpty)
     }
 
     func testLeftGoesBackOnceAndLeavingCloses() {

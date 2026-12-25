@@ -33,6 +33,12 @@ public struct HandPose: Equatable, Sendable {
         return HandPoint(found.reduce(0) { $0 + $1.x } / Double(found.count), found.reduce(0) { $0 + $1.y } / Double(found.count))
     }
 
+    /// Thumb and index fingertips: where they are and how far apart, in palm lengths.
+    var pinch: (point: HandPoint, gap: Double)? {
+        guard palm > 0, let thumb = points[.thumbTip], let index = points[.indexTip] else { return nil }
+        return (HandPoint((thumb.x + index.x) / 2, (thumb.y + index.y) / 2), thumb.distance(index) / palm)
+    }
+
     public var shape: Shape {
         guard let wrist = points[.wrist], palm > 0 else { return .other }
         let fingers: [(Joint, Joint)] = [(.indexMiddle, .indexTip), (.middleMiddle, .middleTip), (.ringMiddle, .ringTip), (.littleMiddle, .littleTip)]
@@ -126,6 +132,8 @@ public struct AirDeckRecognizer {
     public private(set) var isListing = false
     private var lastStep = 0.0
     private var wentBack = false
+    /// Thumb and index held together: the list follows the fingertips.
+    private var pinch: (start: HandPoint, anchor: Double, since: Double, moved: Bool)?
     public private(set) var slot: AirDeckSlot = .center
     private var origin: HandPoint?
     private var still: (point: HandPoint, since: Double)?
@@ -163,7 +171,7 @@ public struct AirDeckRecognizer {
         }
         lastSeen = now
         let shape = pose.shape
-        if isListing { return browse(shape, center, pose.palm, now) }
+        if isListing { return browse(pose, shape, center, now) }
         if !isOpen, !speaking {
             if let hit = taught(pose, center, now) { return hit }
             if presenting { return sweep(shape, center, pose.palm, now) }
@@ -259,7 +267,7 @@ public struct AirDeckRecognizer {
         let dx = (center.x - origin.x) / palm, dy = (center.y - origin.y) / palm
         let reach = (dx * dx + dy * dy).squareRoot()
         // Leaving the middle takes a clear movement, returning takes getting close to it again.
-        let limit = slot == .center ? 0.95 : 0.7
+        let limit = slot == .center ? 0.7 : 0.5
         let next: AirDeckSlot = reach < limit ? .center : (abs(dx) > abs(dy) ? (dx > 0 ? .right : .left) : (dy > 0 ? .up : .down))
         if next != slot {
             slot = next
@@ -278,6 +286,7 @@ public struct AirDeckRecognizer {
         fistSince = nil
         selected = true // a fist that opened the list must not choose its first row
         wentBack = false
+        pinch = nil
         lastUse = now
         lastStep = now
         return [.listOpened]
@@ -288,6 +297,7 @@ public struct AirDeckRecognizer {
 
     private mutating func closeList() -> [Event] {
         isListing = false
+        pinch = nil
         origin = nil
         fistSince = nil
         selected = false
@@ -295,9 +305,16 @@ public struct AirDeckRecognizer {
         return [.listClosed]
     }
 
-    /// Open hand below the starting point scrolls down, above it scrolls up; further away is faster. A fist chooses.
-    private mutating func browse(_ shape: HandPose.Shape, _ center: HandPoint, _ palm: Double, _ now: Double) -> [Event] {
+    static let pinchOn = 0.3, pinchOff = 0.45
+    /// Finger travel for one row, in palm lengths: about two centimetres.
+    static let rowTravel = 0.22
+
+    /// Pinch and move a little: the list follows. A short pinch or a fist chooses. An open hand can move freely;
+    /// only a clear move to the left goes back.
+    private mutating func browse(_ pose: HandPose, _ shape: HandPose.Shape, _ center: HandPoint, _ now: Double) -> [Event] {
+        let palm = pose.palm
         if shape == .fist {
+            pinch = nil
             guard let since = fistSince else { fistSince = now; return [] }
             guard !selected, now - since >= Self.holdFist else { return [] }
             selected = true
@@ -306,6 +323,40 @@ public struct AirDeckRecognizer {
             return [.listSelected]
         }
         fistSince = nil
+        if let tips = pose.pinch, tips.gap < (pinch == nil ? Self.pinchOn : Self.pinchOff) {
+            selected = false
+            origin = nil
+            lastUse = now
+            guard var held = pinch else { pinch = (tips.point, tips.point.y, now, false); return [] }
+            defer { pinch = held }
+            let dx = (tips.point.x - held.start.x) / palm, dy = (tips.point.y - held.start.y) / palm
+            if !wentBack, dx < -0.9, abs(dx) > abs(dy) * 1.5 {
+                wentBack = true
+                held.moved = true
+                return [.listBack]
+            }
+            guard !wentBack else { return [] }
+            let rows = Int((held.anchor - tips.point.y) / (palm * Self.rowTravel))
+            if rows != 0 {
+                held.anchor -= Double(rows) * palm * Self.rowTravel
+                held.moved = true
+                lastStep = now
+                return [.listMoved(rows)]
+            }
+            // Held well away from where the pinch began: long lists keep running.
+            guard abs(dy) > 0.9, now - lastStep >= 0.15 else { return [] }
+            lastStep = now
+            return [.listMoved(dy < 0 ? 1 : -1)]
+        }
+        if let held = pinch {
+            pinch = nil
+            wentBack = false
+            let time = now - held.since
+            if !held.moved, time >= 0.1, time <= 0.45 {
+                lastUse = now
+                return [.listSelected]
+            }
+        }
         guard shape == .open else { return now - lastUse > 12 ? closeList() : [] }
         selected = false
         guard let origin else { self.origin = center; return [] }
@@ -317,12 +368,7 @@ public struct AirDeckRecognizer {
             return [.listBack]
         }
         if abs(dx) < 0.8 { wentBack = false }
-        let reach = abs(dy)
-        guard !wentBack, reach > 0.45 else { return now - lastUse > 12 ? closeList() : [] }
-        lastUse = now
-        guard now - lastStep >= (reach < 0.9 ? 0.45 : reach < 1.4 ? 0.2 : 0.08) else { return [] }
-        lastStep = now
-        return [.listMoved(dy < 0 ? 1 : -1)]
+        return now - lastUse > 12 ? closeList() : []
     }
 
     private mutating func close(release: Bool) -> [Event] {
