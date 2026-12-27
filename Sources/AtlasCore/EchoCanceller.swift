@@ -11,6 +11,9 @@ public final class EchoCanceller {
     private var errorLevel: Float = 0
     private var micLevel: Float = 0
     private var adapted = 0
+    /// The filter has explained most of the sound at least once. Before that, a poor result means "not learned yet", not "somebody is talking".
+    private var learned = false
+    private var frozen = 0
     private var worse = 0
     private var before = 0.0
     private var after = 0.0
@@ -26,6 +29,8 @@ public final class EchoCanceller {
         errorLevel = 0
         micLevel = 0
         adapted = 0
+        learned = false
+        frozen = 0
         worse = 0
     }
 
@@ -63,7 +68,12 @@ public final class EchoCanceller {
             guard power > 0.05 else { continue }
             // Somebody else is talking when the filter suddenly explains little: hold what was learned.
             var rate: Float = 0.4
-            if adapted > 16_000, errorLevel > 0.35 * micLevel { rate *= 0.04 }
+            if learned, errorLevel > 0.35 * micLevel {
+                rate *= 0.04
+                frozen += 1
+                // Nobody talks over ATLAS this long: the room changed, so learn again.
+                if frozen > 48_000 { learned = false; frozen = 0 }
+            } else if frozen > 0 { frozen -= 1 }
             let step = Wide(repeating: rate * error / (power + 0.05))
             for k in 0..<(taps / 8) {
                 let offset = k * stride
@@ -75,6 +85,7 @@ public final class EchoCanceller {
         let count = Float(microphone.count), blend = min(1, 0.25 * count / 320)
         errorLevel += (errorSum / count - errorLevel) * blend
         micLevel += (micSum / count - micLevel) * blend
+        if power > 0.05, errorLevel < 0.2 * micLevel { learned = true }
         guard errorSum.isFinite else { reset(); return microphone }
         if power > 0.05 {
             before += (Double(micSum) - before) * 0.01

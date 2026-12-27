@@ -26,7 +26,7 @@ public final class EchoAligner {
               let found = Self.lag(Array(microphone.prefix(Self.window)), in: played) else { return }
         let measured = found.seconds - Self.early
         // One very clear match, or two that agree. A small wobble is left to the canceller.
-        guard found.strength > 0.6 || candidate.map({ abs($0 - measured) < 0.003 }) == true else { candidate = measured; return }
+        guard found.strength > 0.55 || candidate.map({ abs($0 - measured) < 0.003 }) == true else { candidate = measured; return }
         candidate = measured
         if let shift, abs(shift + Self.lead - measured) < 0.002 { return }
         shift = measured - Self.lead
@@ -68,7 +68,7 @@ public final class EchoAligner {
                 }
             }
         }
-        guard best.value > 0.3 else { return nil }
+        guard best.value > 0.2 else { return nil }
         return (Double(best.lag) / rate, Double(best.value))
     }
 }
