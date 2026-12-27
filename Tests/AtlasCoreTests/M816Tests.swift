@@ -134,7 +134,7 @@ final class M816ListTests: XCTestCase {
         XCTAssertTrue(play(&r, hand(.open), 0.4, &t).isEmpty)
         XCTAssertEqual(play(&r, one, 0.5, &t), [.listMoved(-1)])
         let run = play(&r, hand(.two), 5, &t)
-        XCTAssertGreaterThan(rows(run), 20, "holding runs, faster after a while")
+        XCTAssertTrue((9...14).contains(rows(run)), "holding runs, at a pace that can be read: \(rows(run))")
         XCTAssertTrue(run.allSatisfy { $0 == .listMoved(1) })
         XCTAssertEqual(play(&r, hand(.fist), 0.5, &t), [.listSelected])
     }
@@ -163,6 +163,58 @@ final class M816ListTests: XCTestCase {
         XCTAssertTrue(play(&r, hand(.fist), 0.5, &t).isEmpty)
         XCTAssertEqual(play(&r, hand(.ok), 0.34, &t) + play(&r, hand(.open), 0.07, &t) + play(&r, hand(.ok), 0.34, &t), [.listOpened])
         XCTAssertTrue(r.isListing)
+    }
+
+    func testOkSignAgainGoesBackOncePerSign() {
+        var r = AirDeckRecognizer(), t = 0.0
+        XCTAssertEqual(play(&r, hand(.ok), 2, &t), [.listOpened], "the sign that opened it does not go back")
+        XCTAssertTrue(play(&r, hand(.open), 0.5, &t).isEmpty)
+        XCTAssertEqual(play(&r, hand(.ok), 2, &t), [.listBack])
+        // The app closes the list on the first page; the same sign must not open it again.
+        r.endList()
+        XCTAssertTrue(play(&r, hand(.ok), 1.5, &t).isEmpty)
+        XCTAssertTrue(play(&r, hand(.fist), 0.6, &t).isEmpty)
+        XCTAssertEqual(play(&r, hand(.ok), 0.8, &t), [.listOpened])
+    }
+
+    func testAShortSweepToTheLeftIsEnough() {
+        var r = AirDeckRecognizer(), t = 0.0
+        _ = play(&r, hand(.ok), 0.8, &t)
+        _ = play(&r, hand(.open), 0.5, &t)
+        XCTAssertEqual(glide(&r, 0.6, 0.35, 0.3, &t) { self.hand(.open, x: $0) }, [.listBack])
+    }
+
+    func testFlickeringFistChoosesOnce() {
+        var r = AirDeckRecognizer(), t = 0.0
+        _ = play(&r, hand(.ok), 0.8, &t)
+        _ = play(&r, hand(.open), 0.5, &t)
+        var events = play(&r, hand(.fist), 0.4, &t)
+        for bad in [one, hand(.open), hand(.two)] { events += play(&r, bad, 0.07, &t) + play(&r, hand(.fist), 0.4, &t) }
+        XCTAssertEqual(events, [.listSelected])
+    }
+
+    func testPaceSetting() {
+        func run(_ pace: Double) -> Int {
+            var r = AirDeckRecognizer(), t = 0.0
+            r.pace = pace
+            _ = play(&r, hand(.ok), 0.8, &t)
+            return rows(play(&r, hand(.two), 5, &t))
+        }
+        XCTAssertLessThan(run(1.5), run(1))
+        XCTAssertLessThan(run(1), run(0.55))
+    }
+
+    func testClosingTheHandDoesNotCarryTheListOn() {
+        var l = DeckList(title: "x", rows: ["a", "b", "c", "d"])
+        l.move(1, at: 1)
+        l.move(1, at: 2)
+        l.move(1, at: 2.3)
+        l.rewind(to: 2.1)
+        XCTAssertEqual(l.index, 2)
+        l.move(5, at: 3)
+        l.move(1, at: 4) // already at the end: nothing to undo
+        l.rewind(to: 3.9)
+        XCTAssertEqual(l.index, 3)
     }
 
     func testRealFistAndScissorsDirections() {

@@ -317,13 +317,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if !options.isEmpty {
             return DeckPage(kind: .options(options), list: DeckList(title: "Hangisini çalayım?", rows: options.map { $0.artist + " – " + $0.title }))
         }
-        let names = tools.deckPlaylists()
+        let lists = tools.deckPlaylists()
         let recent = !tools.memory.favorites.isEmpty
-        guard recent || !names.isEmpty else {
+        guard recent || !lists.isEmpty else {
             chat.append("BİLGİ", "AirDeck: Müzik uygulamasından playlist okuyamadım. Ayarlar → İzinler'den Otomasyon iznine bak.")
             return nil
         }
-        return DeckPage(kind: .playlists(recent: recent), list: DeckList(title: "Playlist'lerin", rows: (recent ? ["🕘 Son çaldıkların"] : []) + names))
+        return DeckPage(kind: .playlists(lists, recent: recent), list: DeckList(title: "Playlist'lerin", rows: (recent ? ["🕘 Son çaldıkların"] : []) + lists.map(\.name)))
     }
 
     private func chooseDeckRow(_ page: DeckPage, _ row: Int) async -> DeckPage? {
@@ -331,9 +331,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let name = page.list.rows[row]
         var result: ToolOutcome
         switch page.kind {
-        case .playlists(let recent):
+        case .playlists(let lists, let recent):
             if recent, row == 0 { return DeckPage(kind: .recent, list: DeckList(title: "Son çaldıkların", rows: tools.memory.favorites)) }
-            return DeckPage(kind: .tracks(name), list: DeckList(title: name, rows: ["▶︎ Baştan çal", "🔀 Karışık çal"] + tools.deckTracks(name)))
+            let picked = lists[recent ? row - 1 : row]
+            return DeckPage(kind: .tracks(picked), list: DeckList(title: name, rows: ["▶︎ Baştan çal", "🔀 Karışık çal"] + tools.deckTracks(picked)))
         case .tracks(let playlist):
             result = tools.deckPlay(playlist, track: row < 2 ? nil : row - 1, shuffle: row == 1)
         case .recent:

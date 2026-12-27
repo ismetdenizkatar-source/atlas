@@ -223,7 +223,7 @@ final class MacToolExecutor: ToolExecutor, SessionContext, MusicAccessStatus, Me
             return .error("Baştan oynatma doğrulanamadı.")
         case "cal":
             if let playlist = ToolArgs.string(input, "playlist") {
-                let result = playPlaylist(playlist, nowPlaying: nowPlaying)
+                let result = playPlaylist(playlist)
                 // A name that is no playlist may be a song.
                 guard result.isError, case .success(let text) = playlistNames(),
                       PlaylistMatcher.find(playlist, in: text.split(whereSeparator: \.isNewline).map(String.init)) == .missing,
@@ -288,7 +288,7 @@ final class MacToolExecutor: ToolExecutor, SessionContext, MusicAccessStatus, Me
         return appleScript(script("every user playlist"), app: "Müzik")
     }
 
-    private func playPlaylist(_ spoken: String, nowPlaying: String) -> ToolOutcome {
+    private func playPlaylist(_ spoken: String) -> ToolOutcome {
         let names: [String]
         switch playlistNames() {
         case .failure(let message): return .error(message)
@@ -300,35 +300,42 @@ final class MacToolExecutor: ToolExecutor, SessionContext, MusicAccessStatus, Me
         case .many(let options): return .ok("Birden çok playlist uyuyor: " + options.joined(separator: ", ") + ". Hangisini açayım?")
         case .missing: return .error("\"\(spoken)\" adında bir playlist bulamadım. Toplam \(names.count) playlist'e baktım.")
         }
-        let script = """
-        tell application "Music"
-        set wanted to first playlist whose name is \(ToolArgs.appleScriptString(name))
-        set desiredID to persistent ID of wanted
-        play wanted
-        delay 1
-        if persistent ID of current playlist is not desiredID then return ""
-        \(nowPlaying)
-        end tell
-        """
-        switch appleScript(script, app: "Müzik") {
-        case .success(let track) where !track.isEmpty: return .ok("\"\(name)\" playlist'i çalıyor: \(track)")
-        case .success: return .error("\"\(name)\" playlist'i bulundu ama çalmaya başladığını doğrulayamadım; boş olabilir.")
-        case .failure(let message): return .error(message)
-        }
+        guard let list = deckPlaylists().first(where: { $0.name == name }) else { return .error("“\(name)” playlist'ini Müzik'te açamadım.") }
+        return deckPlay(list, track: nil, shuffle: nil)
     }
 
     // MARK: AirDeck list
 
-    func deckPlaylists() -> [String] {
-        guard case .success(let text) = playlistNames() else { return [] }
-        return text.split(whereSeparator: \.isNewline).map(String.init)
+    func deckPlaylists() -> [DeckPlaylist] {
+        func script(_ filter: String) -> String {
+            """
+            tell application "Music"
+            set ids to persistent ID of \(filter)
+            set titles to name of \(filter)
+            set out to {}
+            repeat with i from 1 to count of ids
+            set end of out to (item i of ids) & tab & (item i of titles)
+            end repeat
+            set AppleScript's text item delimiters to linefeed
+            return out as text
+            end tell
+            """
+        }
+        var text = ""
+        for filter in ["(every playlist whose special kind is none)", "every user playlist"] where text.isEmpty {
+            if case .success(let found) = appleScript(script(filter), app: "Müzik") { text = found }
+        }
+        return text.split(whereSeparator: \.isNewline).compactMap { line in
+            let parts = line.split(separator: "\t", maxSplits: 1).map(String.init)
+            return parts.count == 2 ? DeckPlaylist(id: parts[0], name: parts[1]) : nil
+        }
     }
 
     /// Track names of a playlist, at most 300, in playing order.
-    func deckTracks(_ playlist: String) -> [String] {
+    func deckTracks(_ playlist: DeckPlaylist) -> [String] {
         let script = """
         tell application "Music"
-        set wanted to first playlist whose name is \(ToolArgs.appleScriptString(playlist))
+        set wanted to first playlist whose persistent ID is \(ToolArgs.appleScriptString(playlist.id))
         set total to count of tracks of wanted
         if total is 0 then return ""
         if total > 300 then set total to 300
@@ -346,22 +353,50 @@ final class MacToolExecutor: ToolExecutor, SessionContext, MusicAccessStatus, Me
         return text.split(whereSeparator: \.isNewline).map(String.init)
     }
 
-    /// Plays a playlist from the start, shuffled, or from one track, and reports only what Music confirms.
-    func deckPlay(_ playlist: String, track: Int?, shuffle: Bool) -> ToolOutcome {
+    /// Plays a playlist from the start, shuffled, or from one track. Music sometimes goes on with the previous list,
+    /// so the result is checked, tried once more another way, and never reported as right when it is not.
+    /// `shuffle` nil: leave the setting of Music as it is.
+    func deckPlay(_ playlist: DeckPlaylist, track: Int?, shuffle: Bool?) -> ToolOutcome {
         let start = track.map { "play track \($0) of wanted" } ?? "play wanted"
+        let again = shuffle == true ? "play (some track of wanted)" : "play track \(track ?? 1) of wanted"
         let script = """
+        on fits(wantedID)
+            tell application "Music"
+                repeat 6 times
+                    delay 0.25
+                    try
+                        if player state is playing then
+                            if persistent ID of current playlist is wantedID then return true
+                        end if
+                    end try
+                end repeat
+                try
+                    set nowID to persistent ID of current track
+                    if player state is playing and (exists (first track of (first playlist whose persistent ID is wantedID) whose persistent ID is nowID)) then return true
+                end try
+            end tell
+            return false
+        end fits
         tell application "Music"
-        set wanted to first playlist whose name is \(ToolArgs.appleScriptString(playlist))
-        set shuffle enabled to \(shuffle)
-        \(start)
-        delay 0.8
-        if player state is not playing then return ""
-        return (name of current track) & " — " & (artist of current track)
+            set wantedID to \(ToolArgs.appleScriptString(playlist.id))
+            set wanted to first playlist whose persistent ID is wantedID
+            if (count of tracks of wanted) is 0 then return "bos"
+            \(shuffle.map { "set shuffle enabled to \($0)" } ?? "")
+            \(start)
         end tell
+        if not fits(wantedID) then
+            tell application "Music"
+                stop
+                \(again)
+            end tell
+            if not fits(wantedID) then return ""
+        end if
+        tell application "Music" to return "+" & (name of current track) & " — " & (artist of current track)
         """
         switch appleScript(script, app: "Müzik") {
-        case .success(let now) where !now.isEmpty: return .ok("Çalıyor: \(now)")
-        case .success: return .error("“\(playlist)” açıldı ama çalmaya başladığını doğrulayamadım.")
+        case .success("bos"): return .error("“\(playlist.name)” boş görünüyor.")
+        case .success(let now) where now.hasPrefix("+"): return .ok("“\(playlist.name)” çalıyor: \(now.dropFirst())")
+        case .success: return .error("“\(playlist.name)” playlist'ini açtım ama Müzik'in onu çaldığını doğrulayamadım.")
         case .failure(let message): return .error(message)
         }
     }

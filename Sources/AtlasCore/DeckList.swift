@@ -6,9 +6,22 @@ public struct DeckList: Equatable {
     public let title: String
     public let rows: [String]
     public private(set) var index = 0
+    private struct Step: Equatable { let at: Double, from: Int }
+    private var trail: [Step] = []
     public init(title: String, rows: [String]) { self.title = title; self.rows = rows }
 
-    public mutating func move(_ step: Int) { index = min(max(0, index + step), max(0, rows.count - 1)) }
+    public mutating func move(_ step: Int, at time: Double = 0) {
+        let next = min(max(0, index + step), max(0, rows.count - 1))
+        guard next != index else { return }
+        trail = trail.suffix(19) + [Step(at: time, from: index)]
+        index = next
+    }
+
+    /// Back to the row that was marked at `time`: closing the hand must not carry the list one row on.
+    public mutating func rewind(to time: Double) {
+        if let first = trail.first(where: { $0.at > time }) { index = first.from }
+        trail = []
+    }
 
     /// Rows on screen: the marked one stays in the middle until an end of the list is reached.
     public var window: Range<Int> {
