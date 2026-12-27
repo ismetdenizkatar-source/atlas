@@ -176,6 +176,14 @@ public struct AirDeckRecognizer {
     private var origin: HandPoint?
     private var still: (point: HandPoint, since: Double)?
     /// 👌 that is about to open the list.
+    /// 👌 counts again only after the hand has let go of it once.
+    private var okBlocked = false
+    private var okSeen = 0.0
+    private var notFistSince: Double?
+    /// When the choice began, for DeckList.rewind.
+    public private(set) var choiceBegan = 0.0
+    /// 1 is normal; larger is slower.
+    public var pace = 1.0
     private var okSince: (point: HandPoint, since: Double, seen: Double)?
     private var lastSeen = 0.0
     private var lastUse = 0.0
@@ -200,7 +208,7 @@ public struct AirDeckRecognizer {
         guard let pose, pose.palm >= Self.minimumPalm, let center = pose.center else {
             still = nil
             fistSince = nil
-            if now - lastSeen > 0.4 { path = []; sweepBlocked = false; scroll = nil; taughtSince = nil; taughtDone = false }
+            if now - lastSeen > 0.4 { path = []; sweepBlocked = false; scroll = nil; okBlocked = false; okSince = nil; notFistSince = nil; if isListing { selected = false }; taughtSince = nil; taughtDone = false }
             if now - lastSeen > Self.lostAfter {
                 needsRelease = false
                 if isOpen { return close(release: false) }
@@ -230,7 +238,7 @@ public struct AirDeckRecognizer {
 
     /// An open hand that crosses 1.6 palm lengths sideways within 0.7 seconds. The way back does not count:
     /// the hand has to rest, close or leave the picture first.
-    private mutating func sweep(_ shape: HandPose.Shape, canStart: Bool, _ center: HandPoint, _ palm: Double, _ now: Double) -> [Event] {
+    private mutating func sweep(_ shape: HandPose.Shape, canStart: Bool, _ center: HandPoint, _ palm: Double, _ now: Double, left: Double = 1.6) -> [Event] {
         guard shape != .fist, shape != .two, shape != .ok, canStart || !path.isEmpty else { path = []; if shape == .fist { sweepBlocked = false }; return [] }
         path.append((center, now))
         path.removeAll { now - $0.at > 0.7 }
@@ -242,7 +250,7 @@ public struct AirDeckRecognizer {
         }
         for old in path {
             let dx = center.x - old.point.x, dy = center.y - old.point.y
-            guard abs(dx) >= palm * 1.6, abs(dy) < abs(dx) * 0.5 else { continue }
+            guard abs(dx) >= palm * (dx < 0 ? left : 1.6), abs(dy) < abs(dx) * 0.5 else { continue }
             path = []
             sweepBlocked = true
             return [.swiped(next: dx > 0)]
@@ -251,6 +259,10 @@ public struct AirDeckRecognizer {
     }
 
     private mutating func wait(_ shape: HandPose.Shape, _ center: HandPoint, _ palm: Double, _ now: Double, _ speaking: Bool) -> [Event] {
+        if okBlocked {
+            if shape == .ok { okSeen = now; return [] }
+            if now - okSeen > 0.3 { okBlocked = false }
+        }
         if shape == .ok, !speaking {
             needsRelease = false
             still = nil
@@ -326,6 +338,9 @@ public struct AirDeckRecognizer {
         isListing = true
         origin = nil
         okSince = nil
+        okBlocked = true
+        okSeen = now
+        notFistSince = nil
         fistSince = nil
         selected = true // a fist that opened the list must not choose its first row
         scroll = nil
@@ -341,6 +356,9 @@ public struct AirDeckRecognizer {
 
     private mutating func closeList() -> [Event] {
         isListing = false
+        okBlocked = true
+        okSeen = lastSeen
+        okSince = nil
         scroll = nil
         path = []
         sweepBlocked = false
@@ -352,9 +370,16 @@ public struct AirDeckRecognizer {
     }
 
     /// ☝️ up, ✌️ down: one row at once, more while the fingers stay.
-    /// Sweep left: back. Sweep right or a fist: choose.
+    /// 👌 again or a sweep to the left: back. Sweep right or a fist: choose.
     private mutating func browse(_ pose: HandPose, _ shape: HandPose.Shape, _ center: HandPoint, _ now: Double) -> [Event] {
         let palm = pose.palm
+        // One badly read picture of a fist must not choose a second time on the page that just opened.
+        if shape == .fist { notFistSince = nil } else {
+            let since = notFistSince ?? now
+            notFistSince = since
+            if now - since >= 0.25 { selected = false }
+        }
+        if shape == .ok { okSeen = now } else if okBlocked, now - okSeen > 0.3 { okBlocked = false }
         let direction = pose.listDirection
         if let direction { return point(direction, now) }
         if let held = scroll {
@@ -363,18 +388,29 @@ public struct AirDeckRecognizer {
             scroll = nil
         }
         if shape == .fist {
-                path = []
+            path = []
             guard let since = fistSince else { fistSince = now; return [] }
             guard !selected, now - since >= Self.holdFist else { return [] }
             selected = true
             lastUse = now
+            choiceBegan = since
             return [.listSelected]
         }
         fistSince = nil
-        guard shape == .open || pose.isFlat || !path.isEmpty else { return now - lastUse > 12 ? closeList() : [] }
-        selected = false
-        if let event = sweep(shape, canStart: true, center, palm, now).first, case .swiped(let right) = event {
+        if shape == .ok {
+            path = []
             lastUse = now
+            guard !okBlocked else { return [] }
+            guard let begun = okSince else { okSince = (center, now, now); return [] }
+            guard now - begun.since >= 0.35 else { return [] }
+            okSince = nil
+            okBlocked = true
+            return [.listBack]
+        }
+        if okSince != nil, now - okSeen > 0.2 { okSince = nil }
+        if let event = sweep(shape, canStart: true, center, palm, now, left: 1.1).first, case .swiped(let right) = event {
+            lastUse = now
+            choiceBegan = now
             return [right ? .listSelected : .listBack]
         }
         return now - lastUse > 12 ? closeList() : []
@@ -383,14 +419,14 @@ public struct AirDeckRecognizer {
     private mutating func point(_ direction: Int, _ now: Double) -> [Event] {
         fistSince = nil
         path = []
-        selected = false
+        okSince = nil
         lastUse = now
         guard var held = scroll, held.direction == direction else { scroll = (direction, now, now, 0); return [] }
         held.seen = now
         defer { scroll = held }
         let time = now - held.since
         // The first row needs a moment, so changing the hand's shape moves nothing. Then a pause, so one row is easy.
-        guard time >= 0.2, held.steps == 0 || now - lastStep >= (held.steps == 1 ? 0.5 : time < 2.5 ? 0.25 : 0.1) else { return [] }
+        guard time >= 0.2, held.steps == 0 || now - lastStep >= pace * (held.steps == 1 ? 0.7 : time < 4 ? 0.45 : 0.25) else { return [] }
         held.steps += 1
         lastStep = now
         return [.listMoved(direction)]
@@ -409,6 +445,12 @@ public struct AirDeckRecognizer {
 }
 
 extension Settings {
+    public static let deckPaces: [(title: String, value: Double)] = [("Yavaş", 1.5), ("Normal", 1), ("Hızlı", 0.55)]
+    public var deckPace: Int {
+        get { defaults.object(forKey: "airDeck.pace") as? Int ?? 1 }
+        set { defaults.set(Self.deckPaces.indices.contains(newValue) ? newValue : 1, forKey: "airDeck.pace") }
+    }
+
     /// Camera hand control. Off until the user switches it on; the camera runs only while it is on.
     public var airDeck: Bool {
         get { defaults.bool(forKey: "airDeck") }

@@ -178,7 +178,9 @@ final class AirDeckController {
             if let pose { lesson?.append(pose) }
             return
         }
-        for event in recognizer.feed(pose, now: ProcessInfo.processInfo.systemUptime, speaking: isSpeaking?() ?? false) {
+        let now = ProcessInfo.processInfo.systemUptime
+        recognizer.pace = Settings.deckPaces[settings.deckPace].value
+        for event in recognizer.feed(pose, now: now, speaking: isSpeaking?() ?? false) {
             switch event {
             case .stop: silence?()
             case .swiped(let next): run(next ? .nextSlide : .previousSlide)
@@ -195,9 +197,11 @@ final class AirDeckController {
             case .listOpened: openList()
             case .listMoved(let step):
                 guard !pages.isEmpty, !working else { continue }
-                pages[pages.count - 1].list.move(step)
+                pages[pages.count - 1].list.move(step, at: now)
                 listPanel.show(pages[pages.count - 1].list)
-            case .listSelected: selectRow()
+            case .listSelected:
+                if !pages.isEmpty, !working { pages[pages.count - 1].list.rewind(to: recognizer.choiceBegan - 0.25) }
+                selectRow()
             case .listBack:
                 guard !working else { continue }
                 if pages.count > 1 {
@@ -254,8 +258,14 @@ final class AirDeckController {
     }
 }
 
+/// A playlist by its own number in Music. Names repeat, and Music can take one emoji name for another.
+struct DeckPlaylist {
+    let id: String
+    let name: String
+}
+
 struct DeckPage {
-    enum Kind { case playlists(recent: Bool), recent, tracks(String), options([SongOption]) }
+    enum Kind { case playlists([DeckPlaylist], recent: Bool), recent, tracks(DeckPlaylist), options([SongOption]) }
     let kind: Kind
     var list: DeckList
 }
@@ -313,7 +323,7 @@ final class AirDeckListPanel {
     func show(_ list: DeckList, busy: Bool = false) {
         if panel == nil { panel = build() }
         title.stringValue = list.title + (list.rows.count > DeckList.visible ? "  (\(list.index + 1)/\(list.rows.count))" : "")
-        hint.stringValue = busy ? "Açılıyor…" : "☝️ yukarı · ✌️ aşağı · Yumruk: seç · Sola savur: geri"
+        hint.stringValue = busy ? "Açılıyor…" : "☝️ yukarı · ✌️ aşağı · ✊ seç · 👌 geri"
         let window = Array(list.window)
         for i in rows.indices {
             let row = window.indices.contains(i) ? window[i] : nil
