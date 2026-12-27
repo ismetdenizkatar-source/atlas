@@ -6,7 +6,7 @@ public struct LatencyStats {
     public static let capacity = 200
     /// Targets in milliseconds; a name without samples is reported as not measured.
     public static let targets: [(name: String, label: String, ms: Double)] = [
-        ("uyandırma", "uyandırma", 500), ("kesme", "kesme", 300),
+        ("uyandırma", "uyandırma", 500), ("kesme", "kesme (susma)", 400), ("kesme sonrası", "kesme sonrası anlama", 1_500),
         ("yerel komut", "yerel komut", 1_000), ("ilk sesli yanıt", "ilk sesli yanıt", 2_000),
     ]
     private var samples: [String: [Double]] = [:]

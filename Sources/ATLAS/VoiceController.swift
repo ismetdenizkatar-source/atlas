@@ -68,7 +68,7 @@ final class VoiceController {
             self?.chat.setStatus("Dinliyorum · Başka bir ses duydum, yanıt vermedim")
         }
         whisperListener.onDecoded = { [weak self] ms in self?.lastDecodeMs = ms }
-        whisperListener.onInterruptConfirmed = { [weak self] ms in self?.loop?.latency.record("kesme", ms: ms) }
+        whisperListener.onInterruptConfirmed = { [weak self] name, ms in self?.loop?.latency.record(name, ms: ms) }
         chat.stopMicrophone = { [weak self] in self?.stopAll() }
         chat.voiceStatus = { [weak self] in self?.diagnostic ?? "Dinleme durumu bilinmiyor." }
         if let last = voiceStage, ["ses algılama","ses tanıma","yanıt hazırlığı","ses oynatma"].contains(last) {

@@ -186,8 +186,13 @@ final class WhisperListener: Listener {
     /// What ATLAS played while the microphone recorded; see PiperSpeaker.played.
     var played: ((TimeInterval, Int) -> [Float]?)?
     private let echo = EchoCanceller()
+    private let aligner = EchoAligner()
+    /// What the user said over ATLAS, already understood: no second recording or transcript is needed.
+    private var handoffText: String?
+    private var lastDecode: TimeInterval = 0
+    private var warming: Task<Void, Never>?
     private(set) var bargeStats = BargeInStats()
-    var bargeReport: String { bargeStats.report(reduction: echo.reduction) + ", " + barge.measured }
+    var bargeReport: String { bargeStats.report(reduction: echo.reduction) + ", " + barge.measured + (aligner.shift.map { ", hizalama \(Int($0 * 1000)) ms" } ?? ", hizalama yok") }
     private var barge = BargeInDetector()
     private var bargeAudio: [Float] = []
     private var verification: Task<Void, Never>?
@@ -197,6 +202,7 @@ final class WhisperListener: Listener {
     var interrupt: (() -> Void)? {
         didSet {
             speechEpoch += 1
+            if interrupt != nil, oldValue == nil { warmUp() }
             verification?.cancel()
             verification = nil
             if !confirmedHandoff {
@@ -251,7 +257,7 @@ final class WhisperListener: Listener {
     var onOtherSpeaker: (() -> Void)?
     var onDecoded: ((Double) -> Void)?
     /// From "the call is complete" to "ATLAS is silent", in milliseconds.
-    var onInterruptConfirmed: ((Double) -> Void)?
+    var onInterruptConfirmed: ((String, Double) -> Void)?
     private(set) var level: Double = 0
     /// The early check asks the small "Hey Atlas" model instead of Whisper.
     private var previewScores = false
@@ -293,6 +299,10 @@ final class WhisperListener: Listener {
         let started = Date()
         while current == generation && !Task.isCancelled {
             guard await server.ensureRunning(), current == generation, !Task.isCancelled else { return nil }
+            if let text = handoffText {
+                handoffText = nil
+                return text
+            }
             let remaining = timeout - Date().timeIntervalSince(started)
             let interrupted = confirmedHandoff, wasHeld = heldHandoff
             heldHandoff = false
@@ -352,6 +362,7 @@ final class WhisperListener: Listener {
                 let wav = WAVEncoder.pcm16(samples: audio, sampleRate: Int(Self.sampleRate))
                 do {
                     decoded = try await server.transcribe(wav)
+                    lastDecode = ProcessInfo.processInfo.systemUptime
                     onDecoded?((ProcessInfo.processInfo.systemUptime - decodeStart) * 1000)
                 } catch {
                     guard current == generation, !Task.isCancelled else { return nil }
@@ -408,6 +419,8 @@ final class WhisperListener: Listener {
         generation += 1
         confirmedHandoff = false
         heldHandoff = false
+        handoffText = nil
+        warming?.cancel()
         suppressTailUntil = 0
         barge = BargeInDetector()
         bargeAudio.removeAll()
@@ -596,6 +609,21 @@ final class WhisperListener: Listener {
         }
     }
 
+    /// A model that rested is slow the first time. Wake it while ATLAS talks, so an interruption is understood quickly.
+    private func warmUp() {
+        guard ProcessInfo.processInfo.systemUptime - lastDecode > 20, warming == nil else { return }
+        warming = Task { [weak self, server] in
+            // Not in the first moment: the voice for the first sentence is being made then.
+            try? await Task.sleep(nanoseconds: 1_200_000_000)
+            if !Task.isCancelled, let self, self.interrupt != nil, self.verification == nil {
+                let hum = (0..<9_600).map { Float(0.002 * sin(Double($0) * 0.07)) }
+                _ = try? await server.transcribe(WAVEncoder.pcm16(samples: hum, sampleRate: 16_000), preview: true)
+                self.lastDecode = ProcessInfo.processInfo.systemUptime
+            }
+            self?.warming = nil
+        }
+    }
+
     /// Called with everything heard since the user started talking over ATLAS.
     private func verifyInterrupt(_ clip: [Float]) {
         bargeStats.checked += 1
@@ -628,14 +656,33 @@ final class WhisperListener: Listener {
                 return
             }
             self.bargeStats.accepted += 1
+            self.lastDecode = ProcessInfo.processInfo.systemUptime
+            self.onInterruptConfirmed?("kesme sonrası", (ProcessInfo.processInfo.systemUptime - began) * 1000)
+            // The user has been quiet since: what was understood is complete, so do not record and decode it again.
+            let since = self.bargeAudio.dropFirst(clip.count)
+            let quiet = since.count >= 4_800 && self.bargeAudio.count < 16_000 * 11 && WhisperListener.loudest(since) < max(0.006, self.barge.noiseLevel * 3.5)
+            if paused, quiet {
+                if !confirmed, case .command(let text) = said { self.handoffText = text }
+                stop()
+                self.interrupt = nil
+                return
+            }
             self.confirmedHandoff = true
             self.heldHandoff = paused
             self.interrupt = nil
             stop()
             self.hold(false)
             self.onDuck?(false)
-            self.onInterruptConfirmed?((ProcessInfo.processInfo.systemUptime - began) * 1000)
         }
+    }
+
+    private static func loudest(_ samples: ArraySlice<Float>) -> Double {
+        var top: Float = 0
+        for start in stride(from: samples.startIndex, to: samples.endIndex, by: 320) {
+            let part = samples[start..<min(start + 320, samples.endIndex)]
+            top = max(top, part.reduce(Float.zero) { $0 + $1 * $1 } / Float(part.count))
+        }
+        return Double(top.squareRoot())
     }
 
     private func process(_ samples: [Float], level: Float, time: TimeInterval) {
@@ -645,7 +692,10 @@ final class WhisperListener: Listener {
         if interrupt != nil || confirmedHandoff {
             // Take ATLAS's own voice out first, so a user who is quieter than ATLAS is still noticed and understood.
             var clean = samples
-            if interrupt != nil, let own = played?(time, samples.count) { clean = echo.process(samples, reference: own) }
+            if interrupt != nil, let own = played?(time + (aligner.shift ?? 0), samples.count) {
+                if !held { aligner.push(samples, at: time) { played?($0, $1) } }
+                clean = echo.process(samples, reference: own)
+            }
             bargeAudio.append(contentsOf: clean)
             guard interrupt != nil else { return }
             let action = barge.push(clean, playing: ownLevel?() ?? nil, pausing: pauses?() ?? false)
@@ -653,7 +703,10 @@ final class WhisperListener: Listener {
             let limit = barge.isDucked ? 16_000 * 12 : 8_000
             if bargeAudio.count > limit { bargeAudio.removeFirst(bargeAudio.count - limit) }
             switch action {
-            case .pause: bargeStats.paused += 1; hold(true)
+            case .pause:
+                bargeStats.paused += 1
+                hold(true)
+                onInterruptConfirmed?("kesme", barge.reaction * 1000)
             case .duck: bargeStats.lowered += 1; onDuck?(true)
             case .restore: bargeStats.echo += 1; onDuck?(false)
             case .verify: verifyInterrupt(bargeAudio)

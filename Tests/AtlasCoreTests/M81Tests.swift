@@ -149,6 +149,6 @@ final class M81LatencyTests: XCTestCase {
         XCTAssertTrue(report.contains("hedef içinde"))
         XCTAssertTrue(report.contains("hedef dışında"))
         XCTAssertTrue(report.contains("uyandırma: ölçülmedi"))
-        XCTAssertTrue(report.contains("kesme: ölçülmedi"))
+        XCTAssertTrue(report.contains("kesme (susma): ölçülmedi"))
     }
 }
