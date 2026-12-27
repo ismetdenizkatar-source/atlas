@@ -102,11 +102,11 @@ extension PlaybackReference {
 
 /// Counts for the health report: where talking over ATLAS gets stuck. No words are kept.
 public struct BargeInStats: Equatable {
-    public var lowered = 0, echo = 0, checked = 0, accepted = 0, unclear = 0
+    public var lowered = 0, echo = 0, checked = 0, accepted = 0, unclear = 0, paused = 0, resumed = 0
     public init() {}
     public func report(reduction: Double?) -> String {
         guard lowered + checked > 0 else { return "ses üstüne konuşma algılanmadı" + (reduction.map { ", yankı azaltma \(Int($0)) dB" } ?? "") }
-        return "kısma \(lowered), yankı çıktı \(echo), denetlenen \(checked), kabul \(accepted), anlaşılmayan \(unclear)"
+        return "kısma \(lowered), yankı çıktı \(echo), denetlenen \(checked), kabul \(accepted), anlaşılmayan \(unclear), hemen susma \(paused), devam etme \(resumed)"
             + (reduction.map { ", yankı azaltma \(Int($0)) dB" } ?? ", yankı azaltma ölçülmedi")
     }
 }

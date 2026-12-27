@@ -72,6 +72,7 @@ final class SettingsWindowController: NSWindowController, NSTableViewDataSource,
     private let listenModelPopup = NSPopUpButton()
     private let launchCheckbox = NSButton(checkboxWithTitle: "ATLAS açılınca dinlemeye başla", target: nil, action: nil)
     private let briefingCheckbox = NSButton(checkboxWithTitle: "Her sabah ilk açılışta sabah özeti oku", target: nil, action: nil)
+    private let pauseCheckbox = NSButton(checkboxWithTitle: "Ben konuşunca ATLAS hemen sussun", target: nil, action: nil)
     private let noiseCheckbox = NSButton(checkboxWithTitle: "Gürültü ve yankı engelleme (deneysel)", target: nil, action: nil)
     private let listenInstallButton = NSButton(title: "Dinlemeyi Kur", target: nil, action: nil)
     private let listenLabel = NSTextField(wrappingLabelWithString: "")
@@ -200,7 +201,7 @@ final class SettingsWindowController: NSWindowController, NSTableViewDataSource,
         pacePopup.addItems(withTitles: Settings.deckPaces.map(\.title))
         eventPopup.addItems(withTitles: Settings.eventLeadChoices.map { $0 == 0 ? "Kapalı" : "\($0) dakika önce" })
         secondsPopup.addItems(withTitles: Self.secondChoices.map { "\($0) saniye" })
-        for control in [secondsPopup, onlyMeCheckbox, guestCheckbox, orbCheckbox, musicCheckbox, airDeckCheckbox, eventPopup, quietCheckbox, buildsCheckbox, gesturePopup, pacePopup] as [NSControl] {
+        for control in [secondsPopup, onlyMeCheckbox, guestCheckbox, orbCheckbox, musicCheckbox, airDeckCheckbox, eventPopup, quietCheckbox, buildsCheckbox, gesturePopup, pacePopup, pauseCheckbox] as [NSControl] {
             control.target = self
             control.action = #selector(extrasChanged)
         }
@@ -256,7 +257,7 @@ final class SettingsWindowController: NSWindowController, NSTableViewDataSource,
                      label("Google sesi: Achird (isteğe bağlı)"), cloudField,
                      row([button("Anahtarı Kaydet", #selector(saveCloud)), button("Kaldır", #selector(removeCloud)), button("1. Hizmeti aç", #selector(openCloudService)), button("2. Anahtar oluştur", #selector(openCloudKeys))]), cloudLabel,
                      note("Seçiliyken ATLAS'ın söylediği cümleler sese çevrilmek için Google'a gider; senin ses kaydın gitmez. İnternet yoksa ya da konuşma gizliyse Mac'teki ses konuşur. ATLAS ayda 900 bin karakterde durur, böylece Google'ın ücretsiz bir milyonu aşılmaz. Tonlama ayarı bu seste etkisizdir.")],
-            .listening: [label("Dinleme (Whisper)"), listenRow, listenInstallButton, listenLabel, noiseCheckbox, secondsRow,
+            .listening: [label("Dinleme (Whisper)"), listenRow, listenInstallButton, listenLabel, pauseCheckbox, note("Söz değil gürültü olduğu anlaşılırsa kaldığı yerden devam eder. Televizyon ya da başka konuşmalar sürekli susturuyorsa kapat. Müzik çalarken susturmak için “Atlas” ya da “dur” de."), noiseCheckbox, secondsRow,
                          label("Uyandırma"), wakeCheckbox, wakeInstallButton, wakeLabel,
                          label("Ses profili (isteğe bağlı)"), onlyMeCheckbox, guestCheckbox, speakerButtons, speakerLabel],
             .personality: [label("Konuşma biçimi"), modeRow,
@@ -443,6 +444,7 @@ final class SettingsWindowController: NSWindowController, NSTableViewDataSource,
         }
         if gestureTargets.indices.contains(gesturePopup.indexOfSelectedItem) { settings.handTarget = gestureTargets[gesturePopup.indexOfSelectedItem] }
         settings.deckPace = max(0, pacePopup.indexOfSelectedItem)
+        settings.instantPause = pauseCheckbox.state == .on
         settings.watchBuilds = buildsCheckbox.state == .on
         settings.airDeck = airDeckCheckbox.state == .on
         for (slot, popup) in slotPopups { settings.setAirDeckAction(AirDeckAction.allCases[max(0, popup.indexOfSelectedItem)], for: slot) }
@@ -510,6 +512,7 @@ final class SettingsWindowController: NSWindowController, NSTableViewDataSource,
         volumeSlider.doubleValue = settings.speechVolume
         listenModelPopup.selectItem(at: WhisperModel.allCases.firstIndex(of: settings.whisperModel) ?? 0)
         launchCheckbox.state = settings.listenOnLaunch ? .on : .off
+        pauseCheckbox.state = settings.instantPause ? .on : .off
         noiseCheckbox.state = settings.noiseReduction ? .on : .off
         briefingCheckbox.state = settings.morningBriefing ? .on : .off
         wakeCheckbox.state = settings.heyAtlasModel ? .on : .off

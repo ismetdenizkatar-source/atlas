@@ -114,9 +114,15 @@ final class VoiceController {
         whisperListener.ownLevel = { [weak speaker] in speaker.map { $0.ownLevel } ?? 0 }
         whisperListener.played = { [weak speaker] time, count in speaker?.played(at: time, count: count) }
         whisperListener.onDuck = { [weak speaker] on in speaker?.duck(on) }
+        whisperListener.onHold = { [weak self] on in
+            self?.speaker.hold(on)
+            if self?.speaking == true { self?.chat.setStatus(on ? "Seni dinliyorum…" : "Konuşuyorum…") }
+        }
+        whisperListener.pauses = { [weak self] in self?.musicPlaying == false && settings.instantPause }
         speaker.onSpeech = { [weak self] text in
             guard let self else { return }
-            self.whisperListener.playback = text
+            // The sentence before may still echo in the clip, so its words are ATLAS's own too.
+            self.whisperListener.playback = String(self.whisperListener.playback.suffix(400)) + " " + text
             if text == VoiceLoop.efendim { self.voiceStage = "yanıt hazırlığı" }
             if text == VoiceLoop.efendim || (self.musicPlaying && text.hasPrefix("Çalıyor: ")) {
                 self.whisperListener.interrupt = nil

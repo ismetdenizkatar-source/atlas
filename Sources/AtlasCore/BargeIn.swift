@@ -4,7 +4,7 @@ import Foundation
 /// when something is louder, it first turns its own voice down. If the sound goes down too it was only echo.
 /// If it stays, somebody is really talking and is now heard clearly.
 public struct BargeInDetector {
-    public enum Action: Equatable { case none, duck, restore, verify }
+    public enum Action: Equatable { case none, duck, restore, verify, pause }
     public static let duckedVolume: Float = 0.2
     static let frame = 320 // 20 ms at 16 kHz
     private static let step = 0.02
@@ -26,6 +26,10 @@ public struct BargeInDetector {
     private var count = 0
 
     public init() {}
+    /// Numbers for the health report: how much of ATLAS's own voice is left in the microphone, and the room's noise.
+    public var measured: String {
+        (coupling.map { "yankı oranı " + String(format: "%.2f", $0) } ?? "yankı henüz ölçülmedi") + ", oda gürültüsü " + String(format: "%.4f", noise)
+    }
     public var isDucked: Bool { state != .watching }
 
     /// A new answer: forget the moment, keep what was learned about the room.
@@ -54,7 +58,8 @@ public struct BargeInDetector {
     }
 
     /// `playing` is ATLAS's own level around this moment at full volume; nil when it cannot be known (Mac voice).
-    public mutating func push(_ samples: [Float], playing: Double?) -> Action {
+    /// `pausing`: fall silent as soon as the sound proves not to be ATLAS itself, before knowing what was said.
+    public mutating func push(_ samples: [Float], playing: Double?, pausing: Bool = false) -> Action {
         var result = Action.none
         for sample in samples {
             power += sample * sample
@@ -63,13 +68,13 @@ public struct BargeInDetector {
             let level = Double((power / Float(count)).squareRoot())
             power = 0
             count = 0
-            let action = feed(level.isFinite ? level : 0, playing: playing)
+            let action = feed(level.isFinite ? level : 0, playing: playing, pausing: pausing)
             if action != .none { result = action }
         }
         return result
     }
 
-    private mutating func feed(_ level: Double, playing: Double?) -> Action {
+    private mutating func feed(_ level: Double, playing: Double?, pausing: Bool) -> Action {
         time += Self.step
         let own = playing ?? 0.05
         let ducked = Double(Self.duckedVolume)
@@ -96,7 +101,7 @@ public struct BargeInDetector {
             guard time - stateStart >= 0.14 else { return .none } // the lower volume needs a moment to arrive
             tested += 1
             if level > max((coupling ?? 1) * own * ducked * 2.2, noise * 3, 0.004) { external += 1 }
-            if external >= 6 { enter(.hearing); return .none }
+            if external >= 6 { enter(.hearing); return pausing ? .pause : .none }
             guard tested >= 20 else { return .none }
             coupling = coupling.map { $0 * 1.4 }
             enter(.watching)
@@ -122,6 +127,25 @@ public enum BargeInText: Equatable {
 
     private static func soundsLikeAtlas(_ word: String) -> Bool {
         word.contains("atlas") || ["etlas", "atlıs", "atlaz", "adlas", "atlaş", "aetlas"].contains(word)
+    }
+
+    private static let nods: Set<String> = ["hı", "hıhı", "hım", "hmm", "hm", "mm", "aa", "ee", "evet", "aynen", "he", "hee", "oha", "vay"]
+
+    /// ATLAS already fell silent because somebody spoke. Any real words count now, with or without its name;
+    /// only noise, a nod, or ATLAS's own words let it go on.
+    public static func decidePaused(_ transcript: String?, playback: String) -> BargeInText {
+        guard let transcript, let clean = TranscriptFilter.clean(transcript) else { return .ignore }
+        // Speech that could not be made out, such as a short "dur": stay quiet and listen.
+        if clean == "[ses belirsiz]" { return .stop }
+        let folded = WakeWord.fold(clean)
+        let strict = decide(transcript, playback: playback)
+        guard strict == .ignore else { return strict }
+        let words = folded.split(separator: " ").map(String.init)
+        guard !words.isEmpty, !words.allSatisfy(nods.contains) else { return .ignore }
+        let own = Set(WakeWord.fold(playback).split(separator: " ").map(String.init))
+        let foreign = words.filter { !own.contains($0) }
+        guard foreign.count * 2 > words.count else { return .ignore }
+        return .command(clean)
     }
 
     public static func decide(_ transcript: String?, playback: String) -> BargeInText {
