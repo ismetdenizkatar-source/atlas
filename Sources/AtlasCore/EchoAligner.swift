@@ -28,8 +28,8 @@ public final class EchoAligner {
         // One very clear match, or two that agree. A small wobble is left to the canceller.
         guard found.strength > 0.55 || candidate.map({ abs($0 - measured) < 0.003 }) == true else { candidate = measured; return }
         candidate = measured
-        if let shift, abs(shift + Self.lead - measured) < 0.002 { return }
-        shift = measured - Self.lead
+        if let shift, abs(shift - Self.lead - measured) < 0.002 { return }
+        shift = measured + Self.lead
     }
 
     public func reset() { microphone = []; candidate = nil; shift = nil }

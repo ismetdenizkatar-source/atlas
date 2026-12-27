@@ -42,17 +42,17 @@ final class M99EchoAlignerTests: XCTestCase {
         XCTAssertLessThan(run(delay: 0.25, aligned: false).removed, 1)
         for delay in [0.02, 0.12, 0.25, 0.45] {
             let result = run(delay: delay, aligned: true)
-            XCTAssertEqual(try XCTUnwrap(result.shift), -delay - EchoAligner.lead, accuracy: 0.002)
+            XCTAssertEqual(try XCTUnwrap(result.shift), -delay + EchoAligner.lead, accuracy: 0.002)
             XCTAssertGreaterThan(result.removed, 10, "\(delay)")
         }
     }
 
     func testPlaybackThatRunsAheadIsFoundToo() throws {
-        XCTAssertEqual(try XCTUnwrap(run(delay: -0.1, aligned: true).shift), 0.1 - EchoAligner.lead, accuracy: 0.002)
+        XCTAssertEqual(try XCTUnwrap(run(delay: -0.1, aligned: true).shift), 0.1 + EchoAligner.lead, accuracy: 0.002)
     }
 
     func testTheUserTalkingDoesNotLeadItAstray() throws {
-        XCTAssertEqual(try XCTUnwrap(run(delay: 0.25, aligned: true, user: 0.08).shift), -0.25 - EchoAligner.lead, accuracy: 0.002)
+        XCTAssertEqual(try XCTUnwrap(run(delay: 0.25, aligned: true, user: 0.08).shift), -0.25 + EchoAligner.lead, accuracy: 0.002)
     }
 
     func testUnrelatedSoundIsNotAMatch() {
