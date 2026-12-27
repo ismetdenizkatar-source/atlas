@@ -7,10 +7,10 @@ public enum MusicScripts {
         """
         tell application "Music"
         set ids to persistent ID of \(filter)
-        set titles to name of \(filter)
+        set titleNames to name of \(filter)
         set out to {}
         repeat with i from 1 to count of ids
-        set end of out to (item i of ids) & tab & (item i of titles)
+        set end of out to (item i of ids) & tab & (item i of titleNames)
         end repeat
         set AppleScript's text item delimiters to linefeed
         return out as text
@@ -27,11 +27,11 @@ public enum MusicScripts {
         set total to count of tracks of wanted
         if total is 0 then return ""
         if total > 300 then set total to 300
-        set titles to name of tracks 1 thru total of wanted
-        set artists to artist of tracks 1 thru total of wanted
+        set titleNames to name of tracks 1 thru total of wanted
+        set singerNames to artist of tracks 1 thru total of wanted
         set out to {}
         repeat with i from 1 to total
-        set end of out to (item i of titles) & " — " & (item i of artists)
+        set end of out to (item i of titleNames) & " — " & (item i of singerNames)
         end repeat
         set AppleScript's text item delimiters to linefeed
         return out as text
