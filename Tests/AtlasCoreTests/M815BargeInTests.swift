@@ -40,6 +40,40 @@ final class M815BargeInTests: XCTestCase {
         XCTAssertFalse(d.isDucked)
     }
 
+    func testPausesWhileTheUserIsStillTalking() {
+        var d = BargeInDetector(), now = 0.0, paused: Double?, verified: Double?
+        /// Echo and user, with ATLAS really silent after the pause.
+        func step(user: Double) {
+            let own = paused == nil ? 0.05 + 0.03 * sin(now * 17) : 0
+            let volume = d.isDucked ? Double(BargeInDetector.duckedVolume) : 1
+            let e = own * 0.3 * volume
+            switch d.push(frame((e * e + user * user + 0.0008 * 0.0008).squareRoot()), playing: paused == nil ? 0.08 : 0, pausing: true) {
+            case .pause: paused = now
+            case .verify: verified = now
+            default: break
+            }
+            now += 0.02
+        }
+        while now < 3 { step(user: 0) }
+        XCTAssertNil(paused)
+        while now < 4 { step(user: 0.05) } // one second of talking
+        XCTAssertLessThan(paused ?? 9, 3.5, "silent within half a second, before the user has finished")
+        XCTAssertNil(verified)
+        while now < 5 { step(user: 0) }
+        XCTAssertLessThan(verified ?? 9, 4.6)
+    }
+
+    func testOnceSilentAnyRealWordsCount() {
+        let reply = "Bugün hava güneşli, yarın yağmur bekleniyor."
+        XCTAssertEqual(BargeInText.decidePaused("Dur.", playback: reply), .stop)
+        XCTAssertEqual(BargeInText.decidePaused("[ses belirsiz]", playback: reply), .stop, "a short word Whisper is not sure about")
+        XCTAssertEqual(BargeInText.decidePaused("Bir dakika, onu sormadım", playback: reply), .command("Bir dakika, onu sormadım"))
+        XCTAssertEqual(BargeInText.decidePaused("Peki İzmir nasıl", playback: reply), .command("Peki İzmir nasıl"))
+        for text in [nil, "", "Hı hı.", "Evet.", "yarın yağmur bekleniyor", "İzlediğiniz için teşekkürler."] {
+            XCTAssertEqual(BargeInText.decidePaused(text, playback: reply), .ignore, text ?? "nil")
+        }
+    }
+
     func testAJumpInEchoIsTestedAndSpeechGoesOn() {
         var d = BargeInDetector(), volume = 1.0
         _ = run(&d, seconds: 3, echo: 0.1, volume: &volume)

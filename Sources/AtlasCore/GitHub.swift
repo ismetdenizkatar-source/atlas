@@ -122,6 +122,11 @@ public final class GitHub {
 }
 
 extension Settings {
+    /// Fall silent the moment somebody speaks over ATLAS.
+    public var instantPause: Bool {
+        get { defaults.object(forKey: "instantPause") as? Bool ?? true }
+        set { defaults.set(newValue, forKey: "instantPause") }
+    }
     public var watchBuilds: Bool {
         get { defaults.object(forKey: "watchBuilds") as? Bool ?? true }
         set { defaults.set(newValue, forKey: "watchBuilds") }

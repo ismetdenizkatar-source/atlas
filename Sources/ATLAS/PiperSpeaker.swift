@@ -57,6 +57,41 @@ final class PiperSpeaker: NSObject, Speaker, AVAudioPlayerDelegate {
         player?.setVolume(baseVolume * (on ? BargeInDetector.duckedVolume : 1), fadeDuration: on ? 0.02 : 0.15)
     }
 
+    private var held = false
+
+    /// Falls silent in the middle of a word and can go on from the same place.
+    func hold(_ on: Bool) {
+        guard held != on else { return }
+        held = on
+        guard let player, !stopped else { return }
+        if on {
+            watchdog?.cancel()
+            watchdog = nil
+            if let last = plays.indices.last { plays[last].end = min(plays[last].end, Self.hostNow) }
+            player.pause()
+        } else {
+            begin(player)
+        }
+    }
+
+    /// Starts or continues a player and notes exactly when, for the echo canceller.
+    @discardableResult
+    private func begin(_ player: AVAudioPlayer) -> Bool {
+        let position = player.currentTime
+        guard player.play(atTime: player.deviceCurrentTime + 0.02) else { resumePlay(false); return false }
+        if let reference {
+            let now = Self.hostNow + 0.02
+            plays = plays.suffix(1) + [(reference, now - position, now - position + player.duration)]
+        }
+        let limit = UInt64((max(0, player.duration - position) + 1) * 1_000_000_000)
+        watchdog = Task { [weak self, weak player] in
+            do { try await Task.sleep(nanoseconds: limit) } catch { return }
+            guard let self, let player, self.player === player else { return }
+            self.resumePlay(true)
+        }
+        return true
+    }
+
     private func speakWithMac(_ text: String, language: String? = nil) async {
         macVoice = true
         if let language { await fallback.speak(text, language: language) } else { await fallback.speak(text) }
@@ -211,6 +246,8 @@ final class PiperSpeaker: NSObject, Speaker, AVAudioPlayerDelegate {
                 return
             }
             next = index + 1 < chunks.count ? Task { await self.synthesize(chunks[index + 1]) } : nil
+            while held, turn == generation, !stopped { try? await Task.sleep(nanoseconds: 50_000_000) }
+            guard turn == generation, !stopped else { return }
             if !(await play(audio)), turn == generation, !stopped {
                 await speakWithMac(chunks[index])
             }
@@ -220,6 +257,7 @@ final class PiperSpeaker: NSObject, Speaker, AVAudioPlayerDelegate {
     func stop() {
         generation &+= 1
         stopped = true
+        held = false
         player?.volume = 0
         player?.stop()
         next?.cancel()
@@ -325,18 +363,8 @@ final class PiperSpeaker: NSObject, Speaker, AVAudioPlayerDelegate {
         return await withCheckedContinuation { continuation in
             playContinuation = continuation
             // A fixed start time tells the echo canceller exactly when each sample leaves the speaker.
-            guard player.play(atTime: player.deviceCurrentTime + 0.02) else { resumePlay(false); return }
-            if let reference {
-                let start = Self.hostNow + 0.02
-                plays = plays.suffix(1) + [(reference, start, start + player.duration)]
-            }
+            guard begin(player) else { return }
             if greeting { onGreetingStart?() }
-            let limit = UInt64((player.duration + 1) * 1_000_000_000)
-            watchdog = Task { [weak self, weak player] in
-                do { try await Task.sleep(nanoseconds:limit) } catch { return }
-                guard let self, let player, self.player === player else { return }
-                self.resumePlay(true)
-            }
         }
     }
 

@@ -177,11 +177,17 @@ final class WhisperListener: Listener {
     /// ATLAS's own loudness; see PiperSpeaker.ownLevel.
     var ownLevel: (() -> Double?)?
     var onDuck: ((Bool) -> Void)?
+    /// Stops ATLAS's voice in place (true) or lets it go on from there (false).
+    var onHold: ((Bool) -> Void)?
+    /// Fall silent at once when somebody speaks. Not while music plays: a song sounds like somebody speaking.
+    var pauses: (() -> Bool)?
+    private var held = false
+    private var heldHandoff = false
     /// What ATLAS played while the microphone recorded; see PiperSpeaker.played.
     var played: ((TimeInterval, Int) -> [Float]?)?
     private let echo = EchoCanceller()
     private(set) var bargeStats = BargeInStats()
-    var bargeReport: String { bargeStats.report(reduction: echo.reduction) }
+    var bargeReport: String { bargeStats.report(reduction: echo.reduction) + ", " + barge.measured }
     private var barge = BargeInDetector()
     private var bargeAudio: [Float] = []
     private var verification: Task<Void, Never>?
@@ -196,12 +202,18 @@ final class WhisperListener: Listener {
             if !confirmedHandoff {
                 barge.reset()
                 bargeAudio.removeAll(keepingCapacity: true)
+                hold(false)
                 onDuck?(false)
             }
             if oldValue != nil, interrupt == nil, !confirmedHandoff {
                 suppressTailUntil = ProcessInfo.processInfo.systemUptime + 0.18
             }
         }
+    }
+    private func hold(_ on: Bool) {
+        guard held != on else { return }
+        held = on
+        onHold?(on)
     }
     private var monitor: Timer?
     private var health = InputHeartbeat(now: ProcessInfo.processInfo.systemUptime)
@@ -282,7 +294,8 @@ final class WhisperListener: Listener {
         while current == generation && !Task.isCancelled {
             guard await server.ensureRunning(), current == generation, !Task.isCancelled else { return nil }
             let remaining = timeout - Date().timeIntervalSince(started)
-            let interrupted = confirmedHandoff
+            let interrupted = confirmedHandoff, wasHeld = heldHandoff
+            heldHandoff = false
             let musicOnly = musicWakeMode
             let gated = waitingForWake && !interrupted && server.wakeModelEnabled
             previewEnabled = !interrupted && waitingForWake
@@ -366,7 +379,8 @@ final class WhisperListener: Listener {
                 }
                 if !interrupted { return decoded }
                 // "Atlas" or "dur" alone: ATLAS is quiet now, keep listening for what comes next.
-                if case .command(let command) = BargeInText.decide(decoded, playback: playback) { return command }
+                let said = wasHeld ? BargeInText.decidePaused(decoded, playback: playback) : BargeInText.decide(decoded, playback: playback)
+                if case .command(let command) = said { return command }
             }
             onRejected?()
         }
@@ -393,6 +407,7 @@ final class WhisperListener: Listener {
         injected = nil
         generation += 1
         confirmedHandoff = false
+        heldHandoff = false
         suppressTailUntil = 0
         barge = BargeInDetector()
         bargeAudio.removeAll()
@@ -586,25 +601,38 @@ final class WhisperListener: Listener {
         bargeStats.checked += 1
         let epoch = speechEpoch
         let began = ProcessInfo.processInfo.systemUptime
+        let paused = held
         verification = Task { [weak self, server] in
             let wav = WAVEncoder.pcm16(samples: clip, sampleRate: 16_000)
             // The small model answers much faster; Whisper is only needed when it is not sure.
             var confirmed = false
             if server.canScoreWake, let score = await server.wakeScore(wav) { confirmed = score >= 0.5 }
+            var other = false
+            if !confirmed, paused, let profile = self?.voiceProfile?() {
+                let seconds = Double(clip.count) / 16_000
+                if seconds >= VoiceProfileStore.minimumSeconds, let voice = await server.embedding(wav) {
+                    other = profile.verdict(voice, clipSeconds: seconds).decision == .other
+                }
+            }
             var heard: String?
-            if !confirmed { heard = try? await server.transcribe(wav, preview: true) }
+            if !confirmed, !other { heard = try? await server.transcribe(wav, preview: true) }
             guard let self, !Task.isCancelled, self.speechEpoch == epoch, let stop = self.interrupt else { return }
             self.verification = nil
-            guard confirmed || BargeInText.decide(heard, playback: self.playback) != .ignore else {
+            let said = paused ? BargeInText.decidePaused(heard, playback: self.playback) : BargeInText.decide(heard, playback: self.playback)
+            guard confirmed || said != .ignore else {
                 if heard == nil || heard == "[ses belirsiz]" { self.bargeStats.unclear += 1 }
+                if paused { self.bargeStats.resumed += 1 }
                 self.barge.rejected()
+                self.hold(false)
                 self.onDuck?(false)
                 return
             }
             self.bargeStats.accepted += 1
             self.confirmedHandoff = true
+            self.heldHandoff = paused
             self.interrupt = nil
             stop()
+            self.hold(false)
             self.onDuck?(false)
             self.onInterruptConfirmed?((ProcessInfo.processInfo.systemUptime - began) * 1000)
         }
@@ -620,11 +648,12 @@ final class WhisperListener: Listener {
             if interrupt != nil, let own = played?(time, samples.count) { clean = echo.process(samples, reference: own) }
             bargeAudio.append(contentsOf: clean)
             guard interrupt != nil else { return }
-            let action = barge.push(clean, playing: ownLevel?() ?? nil)
+            let action = barge.push(clean, playing: ownLevel?() ?? nil, pausing: pauses?() ?? false)
             // Before anyone talks only the last moment is kept; from then on everything, so no word is lost.
             let limit = barge.isDucked ? 16_000 * 12 : 8_000
             if bargeAudio.count > limit { bargeAudio.removeFirst(bargeAudio.count - limit) }
             switch action {
+            case .pause: bargeStats.paused += 1; hold(true)
             case .duck: bargeStats.lowered += 1; onDuck?(true)
             case .restore: bargeStats.echo += 1; onDuck?(false)
             case .verify: verifyInterrupt(bargeAudio)
