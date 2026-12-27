@@ -22,6 +22,10 @@ public struct BargeInDetector {
     private var tested = 0
     private var external = 0
     private var quiet = 0.0
+    private var onset = 0.0
+    /// Seconds from the first sound of the user to silence, at the last pause.
+    public private(set) var reaction = 0.0
+    public var noiseLevel: Double { noise }
     private var power: Float = 0
     private var count = 0
 
@@ -94,6 +98,7 @@ public struct BargeInDetector {
                 coupling = gain + (ratio < gain ? (max(ratio, gain * 0.5) - gain) * 0.0015 : (ratio - gain) * 0.15)
             }
             guard hits.filter({ $0 }).count >= 5, time >= coolUntil else { return .none }
+            onset = time - Double(hits.count - (hits.firstIndex(of: true) ?? 0)) * Self.step
             // The Mac voice cannot be turned down, so there is nothing to test: let the transcript decide.
             enter(playing == nil ? .hearing : .testing)
             return playing == nil ? .none : .duck
@@ -101,7 +106,7 @@ public struct BargeInDetector {
             guard time - stateStart >= 0.14 else { return .none } // the lower volume needs a moment to arrive
             tested += 1
             if level > max((coupling ?? 1) * own * ducked * 2.2, noise * 3, 0.004) { external += 1 }
-            if external >= 6 { enter(.hearing); return pausing ? .pause : .none }
+            if external >= 6 { reaction = time - onset; enter(.hearing); return pausing ? .pause : .none }
             guard tested >= 20 else { return .none }
             coupling = coupling.map { $0 * 1.4 }
             enter(.watching)
