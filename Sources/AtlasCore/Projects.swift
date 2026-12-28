@@ -2,13 +2,14 @@ import Foundation
 
 public struct ProjectEntry: Codable, Equatable {
     public enum Kind: String, Codable, CaseIterable {
-        case todo, done, decision, note
+        case todo, done, decision, note, idea
         public var word: String {
             switch self {
             case .todo: return "yapılacak"
             case .done: return "bitti"
             case .decision: return "karar"
             case .note: return "not"
+            case .idea: return "fikir"
             }
         }
         public static func named(_ word: String) -> Kind? {
@@ -36,6 +37,7 @@ public final class ProjectBook {
     public static let defaults = [Project(name: "ATLAS", repo: "ismetdenizkatar-source/atlas"), Project(name: "Clinorya"),
                                   Project(name: "Verdict"), Project(name: "Crownless"), Project(name: "Gridiron")]
     public static let maxEntries = 300
+    public static let maxText = 600
     private let url: URL?
     private let now: () -> Date
     public private(set) var projects: [Project]
@@ -87,13 +89,38 @@ public final class ProjectBook {
 
     public func add(_ kind: ProjectEntry.Kind, _ text: String, to name: String) -> String {
         guard let i = index(name) else { return "\(name) adında bir proje yok." }
-        let clean = String(text.replacingOccurrences(of: "\n", with: " ").trimmingCharacters(in: .whitespacesAndNewlines).prefix(300))
+        let clean = String(text.replacingOccurrences(of: "\n", with: " ").trimmingCharacters(in: .whitespacesAndNewlines).prefix(Self.maxText))
         guard !clean.isEmpty else { return "Ne ekleyeceğimi anlayamadım." }
         if MemoryClassifier.isNeverStore(clean) { return "Bunu saklamıyorum: parola, kart ve kimlik numarası gibi bilgileri yazmam." }
         guard projects[i].entries.count < Self.maxEntries else { return "\(projects[i].name) kayıtları dolu. Eskileri Projeler penceresinden silebilirsin." }
         projects[i].entries.append(ProjectEntry(kind: kind, text: clean, date: now()))
         save()
         return "\(projects[i].name) için \(kind.word) ekledim: \(clean)"
+    }
+
+    /// Keeps an idea and its to-dos together. The last one can be taken back.
+    public func addIdea(_ draft: IdeaDraft, to name: String) -> String {
+        guard let i = index(name) else { return "\(name) adında bir proje yok." }
+        let texts = [draft.title + ": " + draft.summary] + draft.todos
+        guard !texts.contains(where: MemoryClassifier.isNeverStore) else { return "Bunu saklamıyorum: parola, kart ve kimlik numarası gibi bilgileri yazmam." }
+        guard projects[i].entries.count + texts.count <= Self.maxEntries else { return "\(projects[i].name) kayıtları dolu. Eskileri Projeler penceresinden silebilirsin." }
+        let date = now()
+        let made = texts.enumerated().map { ProjectEntry(kind: $0.offset == 0 ? .idea : .todo, text: String($0.element.prefix(Self.maxText)), date: date) }
+        projects[i].entries += made
+        lastIdea = (projects[i].name, made)
+        save()
+        let jobs = draft.todos.isEmpty ? "" : " Yapılacaklara \(draft.todos.count) iş ekledim: " + draft.todos.joined(separator: "; ") + "."
+        return "\(projects[i].name) fikirlerine yazdım. \(draft.title): \(draft.summary)\(jobs)"
+    }
+
+    private var lastIdea: (project: String, entries: [ProjectEntry])?
+
+    public func undoIdea() -> String {
+        guard let last = lastIdea, let i = index(last.project) else { return "Geri alınacak bir fikir yok." }
+        projects[i].entries.removeAll { last.entries.contains($0) }
+        lastIdea = nil
+        save()
+        return "Son fikri ve ondan çıkan işleri sildim."
     }
 
     /// Marks the one open to-do that matches. nil: none or several match.
@@ -121,6 +148,7 @@ public final class ProjectBook {
         parts.append(todo.isEmpty ? "Açık iş yok." : "\(todo.count) açık iş var: " + todo.suffix(5).map(\.text).joined(separator: "; ") + ".")
         if let d = p.items(.decision).last { parts.append("Son karar: \(d.text).") }
         if let d = p.items(.done).max(by: { $0.date < $1.date }) { parts.append("Son biten: \(d.text).") }
+        if let f = p.items(.idea).last { parts.append("Son fikir: \(f.text.split(separator: ":").first.map(String.init) ?? f.text).") }
         if let n = p.items(.note).last { parts.append("Son not: \(n.text).") }
         return p.name + ": " + parts.joined(separator: " ")
     }
@@ -177,7 +205,7 @@ public final class ProjectBook {
             guard let kind = ProjectEntry.Kind.named(word), !value.isEmpty, !MemoryClassifier.isNeverStore(value) else { return line }
             // A line that did not change keeps its date.
             let old = project(result[result.count - 1].name)?.entries.first { $0.kind == kind && $0.text == value }
-            result[result.count - 1].entries.append(old ?? ProjectEntry(kind: kind, text: String(value.prefix(300)), date: now()))
+            result[result.count - 1].entries.append(old ?? ProjectEntry(kind: kind, text: String(value.prefix(Self.maxText)), date: now()))
         }
         projects = result
         save()
@@ -216,6 +244,7 @@ public enum ProjectCommand: Equatable {
             if match(head + #"(?:yapılacaklar(?:ı)?|ne yapacaktı[mk]|görevler(?:i)?)(?: ne(?:ler)?| oku| say)?"#, raw) != nil { return .list(name, .todo) }
             if match(head + #"(?:kararlar(?:ı)?(?: neler| oku)?|ne karar almıştı[mk]|hangi kararları aldı[mk])"#, raw) != nil { return .list(name, .decision) }
             if match(head + #"(?:notlar(?:ı)?(?: neler| oku)?)"#, raw) != nil { return .list(name, .note) }
+            if match(head + #"(?:için )?(?:fikirler(?:i|im|imi)?|hangi fikirler(?:im)? var)(?: neler| oku| say)?"#, raw) != nil { return .list(name, .idea) }
             if match(head + buildAsk, raw) != nil { return .build(name) }
             if match(head + #"(?:son değişiklik(?:ler)?(?:i)?(?: neler| ne)?|en son ne değişti)"#, raw) != nil { return .changes(name) }
             if let g = match(head + #"(?:için )?(?:yeni )?(not|karar|yapılacak|görev)(?:(?: al| ekle| yaz| et)\s*[:,.]*\s+|\s*:\s*)(.+?)"#, raw),

@@ -129,7 +129,7 @@ final class ProjectCenter {
         while true {
             let alert = NSAlert()
             alert.messageText = "Projeler"
-            alert.informativeText = warning + "[Proje adı] satırının altına kayıtlarını yaz. Satır başları: yapılacak: · bitti: · karar: · not: · depo:"
+            alert.informativeText = warning + "[Proje adı] satırının altına kayıtlarını yaz. Satır başları: yapılacak: · bitti: · karar: · not: · fikir: · depo:"
             let view = NSTextView(frame: NSRect(x: 0, y: 0, width: 520, height: 320))
             view.isRichText = false
             view.font = .systemFont(ofSize: 13)
