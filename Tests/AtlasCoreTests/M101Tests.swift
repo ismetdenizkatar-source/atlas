@@ -77,6 +77,12 @@ final class M101FocusTests: XCTestCase {
         for s in ["odak nedir", "2 dakika odaklan", "neden odaklanamıyorum", "10 dakika sonra haber ver"] { XCTAssertNil(FocusCommand.parse(s), s) }
     }
 
+    func testFocusMusicByName() {
+        XCTAssertTrue(FocusCommand.isFocusMusic("Çalışma Müziği"))
+        XCTAssertTrue(FocusCommand.isFocusMusic("Deep Focus"))
+        XCTAssertFalse(FocusCommand.isFocusMusic("Gece Sürüşü"))
+    }
+
     func testTheEndTellsWhatWasKeptQuiet() {
         XCTAssertEqual(FocusCommand.ending(minutes: 50, held: []), "Odak süren doldu, 50 dakika çalıştın.")
         XCTAssertTrue(FocusCommand.ending(minutes: nil, held: ["9 dakika sonra: Toplantı."]).contains("Toplantı"))

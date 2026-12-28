@@ -138,7 +138,7 @@ final class DayCenter {
         let calm = "Odak başladı, \(AlarmBook.duration(minutes * 60)). Hatırlatmaları sessiz tutuyorum, alarmlar çalar."
         // The user's own routine decides what happens; otherwise a playlist made for it.
         if let own = routines.named("Odak") { return calm + " " + (await run(own)) }
-        let list = tools.deckPlaylists().first { l in ["odak", "focus", "çalışma", "lofi", "lo-fi", "study"].contains { WakeWord.fold(l.name).contains($0) } }
+        let list = tools.deckPlaylists().first { FocusCommand.isFocusMusic($0.name) }
         guard let list else { return calm + " Müzik de istersen “Odak” adında bir playlist ya da rutin yap." }
         let music = tools.deckPlay(list, track: nil, shuffle: true)
         guard !music.isError else { return calm + " " + music.text }

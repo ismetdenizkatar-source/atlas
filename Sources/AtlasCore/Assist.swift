@@ -168,6 +168,12 @@ public enum FocusCommand: Equatable {
         return (5...240).contains(minutes) ? .start(minutes: minutes) : nil
     }
 
+    /// A playlist whose name says it is for working.
+    public static func isFocusMusic(_ name: String) -> Bool {
+        let q = WakeWord.fold(name)
+        return ["odak", "focus", "çalışma", "lofi", "lo-fi", "lo fi", "study"].contains(where: q.contains)
+    }
+
     /// What is said at the end, with the reminders that were kept quiet.
     public static func ending(minutes: Int?, held: [String]) -> String {
         let first = minutes.map { "Odak süren doldu, \(AlarmBook.duration($0 * 60)) çalıştın." } ?? "Odak modunu kapattım."
