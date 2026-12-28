@@ -22,7 +22,7 @@ public enum ToolCatalog {
     public static let names = [
         "uygulama_ac", "muzik", "muzik_kutuphane", "ses_duzeyi", "zamanlayici_kur", "zamanlayici_durum", "zamanlayici_iptal",
         "not_al", "notlarda_ara", "dosya_bul", "dosya_goster", "brave", "ekran", "kontrol", "hafiza", "uygulama_kapat",
-        "takvim", "hatirlatici", "gunluk_ozet", "alarm_kur", "rutin", "proje", "github", expertTool,
+        "takvim", "hatirlatici", "gunluk_ozet", "alarm_kur", "rutin", "proje", "github", "radyo", expertTool,
     ]
 
     public static func definitions(timeZone: TimeZone, includeExpert: Bool) -> [JSONValue] {
@@ -61,7 +61,9 @@ public enum ToolCatalog {
                   "tur": ["type": "string", "enum": ["yapılacak", "karar", "not"]], "metin": prop("string", "Kayıt ya da biten iş")], required: ["islem"]),
             tool("github", "Projenin GitHub deposunu yalnızca okur: son derleme geçti mi, son değişiklikler neler.",
                  ["islem": ["type": "string", "enum": ["derleme", "degisiklikler"]], "proje": prop("string", "Proje adı; boşsa ATLAS")], required: ["islem"]),
-            tool("rutin", "Kullanıcının adını verdiği hazır adımlar. calistir adı verilen rutini başlatır, listele gösterir, kaydet yeni rutini onayla saklar. Adımlar noktalı virgülle ayrılır ve yalnızca şunlar olabilir: aç <uygulama>; playlist <ad>; şarkı <ad>; ses <0-100>; zamanlayıcı <dakika>; duraklat; söyle <cümle>.",
+            tool("radyo", "İnternet radyosu. cal: ad bir istasyon (Kral FM) ya da tür (haber, spor, caz, pop, türkü) olabilir; boşsa son dinlenen. Şarkı ve sanatçı istekleri için muzik aracını kullan.",
+                 ["islem": ["type": "string", "enum": ["cal", "kapat", "sonraki", "onceki", "calan", "favori_ekle", "favoriler"]], "ad": prop("string", "İstasyon ya da tür")], required: ["islem"]),
+            tool("rutin", "Kullanıcının adını verdiği hazır adımlar. calistir adı verilen rutini başlatır, listele gösterir, kaydet yeni rutini onayla saklar. Adımlar noktalı virgülle ayrılır ve yalnızca şunlar olabilir: aç <uygulama>; playlist <ad>; şarkı <ad>; ses <0-100>; zamanlayıcı <dakika>; duraklat; radyo <ad ya da tür>; söyle <cümle>.",
                  ["islem": ["type": "string", "enum": ["calistir", "listele", "kaydet"]], "ad": prop("string", "Rutinin adı, örneğin Çalışma modu"),
                   "adimlar": prop("string", "kaydet için adımlar, örneğin: ses 30; aç Notlar; zamanlayıcı 50")], required: ["islem"]),
             tool("zamanlayici_durum", "Kurulu zamanlayıcı ve alarmları söyler.", [:], required: []),

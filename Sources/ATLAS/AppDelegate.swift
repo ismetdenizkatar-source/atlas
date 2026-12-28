@@ -97,6 +97,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             self?.listeningItem?.state = (self?.voice.listeningMode ?? false) ? .on : .off
         }
         tools.day = day
+        tools.startRadio()
+        tools.radio.onNews = { [weak self] text in self?.chat.append("BİLGİ", text) }
         tools.projects = projects
         day.start()
         projects.onNews = { [weak self] text in self?.day.notify(text) }
@@ -162,6 +164,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             chat.conversation?.localReply = { [weak self] text in
                 guard let self else { return nil }
                 if let answer = self.slideReply(text) { return answer }
+                if let answer = await self.radioReply(text) { return answer }
                 if let answer = await self.assist.reply(to: text) { return answer }
                 if let answer = await self.day.reply(to: text) { return answer }
                 return await self.projects.reply(to: text, privateMode: self.chat.conversation?.privateMode ?? false)
@@ -294,6 +297,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationWillTerminate(_ notification: Notification) {
         voice.shutdown()
         airDeck.stop()
+        tools.radio.stop()
         tools.mcp.stopAll()
     }
 
@@ -323,11 +327,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         let lists = tools.deckPlaylists()
         let recent = !tools.memory.favorites.isEmpty
-        guard recent || !lists.isEmpty else {
-            chat.append("BİLGİ", "AirDeck: Müzik uygulamasından playlist okuyamadım. Ayarlar → İzinler'den Otomasyon iznine bak.")
-            return nil
-        }
-        return DeckPage(kind: .playlists(lists, recent: recent), list: DeckList(title: "Playlist'lerin", rows: (recent ? ["🕘 Son çaldıkların"] : []) + lists.map(\.name)))
+        if lists.isEmpty { chat.append("BİLGİ", "AirDeck: Müzik uygulamasından playlist okuyamadım. Ayarlar → İzinler'den Otomasyon iznine bak.") }
+        return DeckPage(kind: .playlists(lists, recent: recent), list: DeckList(title: "Playlist'lerin", rows: ["📻 Radyolar"] + (recent ? ["🕘 Son çaldıkların"] : []) + lists.map(\.name)))
     }
 
     private func chooseDeckRow(_ page: DeckPage, _ row: Int) async -> DeckPage? {
@@ -336,11 +337,28 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         var result: ToolOutcome
         switch page.kind {
         case .playlists(let lists, let recent):
-            if recent, row == 0 { return DeckPage(kind: .recent, list: DeckList(title: "Son çaldıkların", rows: tools.memory.favorites)) }
-            let picked = lists[recent ? row - 1 : row]
+            if row == 0 {
+                let own = tools.radio.shelf.favorites.map { "★ " + $0.name }
+                return DeckPage(kind: .radios, list: DeckList(title: "Radyolar", rows: ["📰 Haber radyoları", "🔥 Çok dinlenenler"] + own + (tools.radio.isPlaying ? ["⏹ Radyoyu kapat"] : [])))
+            }
+            if recent, row == 1 { return DeckPage(kind: .recent, list: DeckList(title: "Son çaldıkların", rows: tools.memory.favorites)) }
+            let picked = lists[row - (recent ? 2 : 1)]
             return DeckPage(kind: .tracks(picked), list: DeckList(title: name, rows: ["▶︎ Baştan çal", "🔀 Karışık çal"] + tools.deckTracks(picked)))
         case .tracks(let playlist):
             result = tools.deckPlay(playlist, track: row < 2 ? nil : row - 1, shuffle: row == 1)
+        case .radios:
+            let own = tools.radio.shelf.favorites
+            if row < 2 {
+                let found = row == 0 ? await tools.radio.news() : await tools.radio.popular()
+                guard let found, !found.isEmpty else {
+                    chat.append("BİLGİ", "AirDeck: " + (found == nil ? "Radyo rehberine ulaşamadım." : "Rehberde radyo bulamadım."))
+                    return nil
+                }
+                return DeckPage(kind: .stations(found), list: DeckList(title: name, rows: found.map(\.name)))
+            }
+            result = row - 2 < own.count ? await tools.radio.play(row - 2, of: own) : await tools.radio.run(.stop)
+        case .stations(let found):
+            result = await tools.radio.play(row, of: found)
         case .recent:
             tools.beginTurn()
             result = await tools.run("muzik", input: ["islem": "cal", "sorgu": .string(name.replacingOccurrences(of: " — ", with: " "))])
@@ -366,6 +384,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 chat.append("BİLGİ", await day.run(routine))
             }
         } else if let action = AirDeckAction(rawValue: target) { airDeck.run(action) }
+    }
+
+    private func radioReply(_ text: String) async -> String? {
+        guard let answer = await tools.radio.reply(to: text) else { return nil }
+        voice.refreshStatus()
+        return answer
     }
 
     private func slideReply(_ text: String) -> String? {

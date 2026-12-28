@@ -265,7 +265,7 @@ struct DeckPlaylist {
 }
 
 struct DeckPage {
-    enum Kind { case playlists([DeckPlaylist], recent: Bool), recent, tracks(DeckPlaylist), options([SongOption]) }
+    enum Kind { case playlists([DeckPlaylist], recent: Bool), recent, tracks(DeckPlaylist), options([SongOption]), radios, stations([RadioStation]) }
     let kind: Kind
     var list: DeckList
 }

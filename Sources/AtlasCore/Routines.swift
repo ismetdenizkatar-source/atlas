@@ -2,7 +2,7 @@ import Foundation
 
 /// One step of a routine. Only harmless things ATLAS may do without asking; nothing here can close, delete, send or type.
 public enum RoutineStep: Equatable {
-    case open(String), playlist(String), song(String), volume(Int), timer(Int), pause, say(String)
+    case open(String), playlist(String), song(String), volume(Int), timer(Int), pause, radio(String), say(String)
 
     static func parse(_ text: String) -> RoutineStep? {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -19,6 +19,7 @@ public enum RoutineStep: Equatable {
         case "ses": return number(0...100).map(RoutineStep.volume)
         case "zamanlayıcı", "süre": return number(1...240).map(RoutineStep.timer)
         case "duraklat": return .pause
+        case "radyo": return value.isEmpty ? nil : .radio(value)
         case "söyle": return value.isEmpty ? nil : .say(String(value.prefix(200)))
         default: return nil
         }
@@ -32,6 +33,7 @@ public enum RoutineStep: Equatable {
         case .volume(let level): return "ses \(level)"
         case .timer(let minutes): return "zamanlayıcı \(minutes)"
         case .pause: return "duraklat"
+        case .radio(let name): return "radyo " + name
         case .say(let text): return "söyle " + text
         }
     }
@@ -45,6 +47,7 @@ public enum RoutineStep: Equatable {
         case .volume(let level): return ("ses_duzeyi", ["yuzde": .number(Double(level))])
         case .timer(let minutes): return ("zamanlayici_kur", ["dakika": .number(Double(minutes))])
         case .pause: return ("muzik", ["islem": "duraklat"])
+        case .radio(let name): return ("radyo", ["islem": "cal", "ad": .string(name)])
         case .say: return nil
         }
     }
