@@ -15,7 +15,7 @@ Dosya ya da alan üzerinde çalışmaya başlayınca buraya bir satır ekle, bit
 
 | Alan | Kimde | Not |
 |---|---|---|
-| Ekran, canlı TV, tartışma (M10.4) | Claude | m10-4-ekran-tv-tartisma dalı |
+| — | — | Şu an kimse çalışmıyor |
 
 ## Değişmez kurallar
 - Yan etkisi olan her işlem (tıklama, yazma, uygulama kapatma, sayfa açma/okuma, hafızaya yazma) kullanıcı onayıyla yapılır; onay pencerelerinde varsayılan düğme "Vazgeç"tir.
