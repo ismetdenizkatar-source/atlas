@@ -1058,6 +1058,61 @@ extension MacToolExecutor {
         return failure
     }
 
+    // MARK: Live television
+
+    /// Searches YouTube for broadcasts that are live now and plays the one of the wanted channel. `name` nil: any live news.
+    func television(_ name: String?) async -> (outcome: ToolOutcome, channel: String?) {
+        func fail(_ text: String) -> (ToolOutcome, String?) { (.error(text), nil) }
+        guard let app = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.brave.Browser") else { return fail("Brave bulunamadı.") }
+        let term = name ?? "haber"
+        guard let raw = TVCommand.search(term), let url = M6.webURL(raw), case .results(let shown)? = M6.youtubePage(raw) else { return fail("Bu kanal adını kullanamadım.") }
+        radio.stop()
+        do { _ = try await NSWorkspace.shared.open([url], withApplicationAt: app, configuration: NSWorkspace.OpenConfiguration()) }
+        catch { return fail("Brave’de sayfayı açamadım.") }
+        // Reads only ids and channel names; nothing of the request is put into the page.
+        let list = """
+        (() => {
+          const out = [];
+          for (const row of document.querySelectorAll('ytd-video-renderer, yt-lockup-view-model')) {
+            if (row.closest('ytd-ad-slot-renderer')) continue;
+            const link = row.querySelector('a#video-title, a#thumbnail, a[href*="/watch?"]');
+            if (!link || !link.href) continue;
+            const u = new URL(link.href);
+            const id = u.searchParams.get('v') || '';
+            const by = row.querySelector('ytd-channel-name a, ytd-channel-name yt-formatted-string, a[href^="/@"], .yt-content-metadata-view-model__metadata-text, .ytContentMetadataViewModelMetadataText');
+            const channel = ((by && by.textContent) || '').replace(/\\s+/g, ' ').trim();
+            if (u.origin === location.origin && u.pathname === '/watch' && channel) out.push(id + '\\t' + channel);
+            if (out.length >= 20) break;
+          }
+          return out.join('\\n');
+        })()
+        """
+        var found: [TVCommand.Broadcast] = [], ready = false
+        for _ in 0..<30 {
+            try? await Task.sleep(nanoseconds: 300_000_000)
+            guard !Task.isCancelled, !cancelled else { return (denied(), nil) }
+            guard let active = brave(activeURLScript), M6.youtubePage(active) == .results(shown) else { continue }
+            guard let text = runJS(list) else { return fail(MusicReply.youtubeNeedsJavaScript) }
+            ready = true
+            found = TVCommand.read(text)
+            if !found.isEmpty { break }
+        }
+        guard ready else { return fail("Brave’de YouTube sayfasına ulaşamadım. İlk kullanımda Brave için Otomasyon izni gerekir.") }
+        guard let hit = name.map({ TVCommand.pick(found, for: $0) }) ?? found.first else {
+            return fail(found.isEmpty ? "YouTube’da şu an canlı bir “\(term)” yayını bulamadım." : "YouTube’da \(term) kanalının kendi canlı yayınını bulamadım. Arama sonuçları Brave’de açık.")
+        }
+        let watch = "https://www.youtube.com/watch?v=" + hit.id
+        guard brave("set URL of active tab of front window to \"" + watch + "\"\nreturn \"OK\"") == "OK" else { return (browserFailure, nil) }
+        for _ in 0..<20 {
+            try? await Task.sleep(nanoseconds: 250_000_000)
+            guard !Task.isCancelled, !cancelled else { return (denied(), nil) }
+            guard let active = brave(activeURLScript), M6.youtubePage(active) == .video(hit.id) else { continue }
+            let result = await youtubePlayback(active)
+            return result.isError ? (result, nil) : (.ok("Çalıyor: \(hit.channel) canlı yayını"), hit.channel)
+        }
+        return fail("Yayın sayfası açılmadı.")
+    }
+
     private struct Target: Equatable {
         let id: UInt32
         let pid: Int32
@@ -1078,7 +1133,10 @@ extension MacToolExecutor {
         return nil
     }
 
-    private func capture() -> ToolOutcome {
+    /// The front window for an explanation. The user sees and approves the picture first.
+    func look() -> ToolOutcome { capture(longest: 1_568) }
+
+    private func capture(longest: CGFloat = 1_280) -> ToolOutcome {
         snapshot = nil
         guard CGPreflightScreenCaptureAccess() || CGRequestScreenCaptureAccess() else { return .error("Ekran Kaydı izni gerekiyor.") }
         guard let window = front() else { return .error("İncelenecek pencere bulunamadı.") }
@@ -1089,7 +1147,7 @@ extension MacToolExecutor {
         task.arguments = ["-x","-o","-l\(window.id)",file.path]
         do { try task.run(); task.waitUntilExit() } catch { return .error("Pencere yakalanamadı.") }
         guard task.terminationStatus == 0, let source = NSImage(contentsOf:file), source.size.width > 0 else { return .error("Görüntü alınamadı.") }
-        let scale = min(1,1280 / max(source.size.width, source.size.height))
+        let scale = min(1,longest / max(source.size.width, source.size.height))
         let size = NSSize(width:source.size.width*scale,height:source.size.height*scale)
         let preview = NSImage(size:size)
         preview.lockFocus()

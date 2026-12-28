@@ -45,7 +45,7 @@ public enum IdeaCommand: Equatable {
     }
 
     public static func isUndo(_ input: String) -> Bool {
-        ["fikri geri al", "fikri sil", "son fikri sil", "son fikri geri al"].contains(WakeWord.fold(withoutCall(input)))
+        ["fikri geri al", "fikri sil", "son fikri sil", "son fikri geri al", "kararları geri al", "son yazdıklarını geri al", "son kayıtları geri al"].contains(WakeWord.fold(withoutCall(input)))
     }
 }
 

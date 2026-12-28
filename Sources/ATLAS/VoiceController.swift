@@ -13,6 +13,10 @@ final class VoiceController {
 
     let speaker: PiperSpeaker
     let whisper: WhisperServer
+    /// Seconds to wait for the next sentence during a long talk; nil: the user's own setting.
+    var patience: TimeInterval? {
+        didSet { loop?.conversationTimeout = patience ?? TimeInterval(settings.conversationSeconds) }
+    }
     var musicPlaying = false {
         didSet { whisperListener.musicWakeMode = waitingForWake && musicPlaying }
     }
@@ -406,7 +410,7 @@ final class VoiceController {
         }
         loop.voiceModeProvider = { [weak self] in self?.settings.voiceMode ?? .balanced }
         loop.runLocal = { [weak self] command in await self?.conversation()?.runLocal(command) }
-        loop.conversationTimeout = TimeInterval(settings.conversationSeconds)
+        loop.conversationTimeout = patience ?? TimeInterval(settings.conversationSeconds)
         loop.mediaPlaying = { [weak self] in self?.musicPlaying ?? false }
         // Keep this session's measurements when the loop is rebuilt.
         loop.latency = self.loop?.latency ?? latency
