@@ -162,7 +162,7 @@ public enum FocusCommand: Equatable {
             .replacingOccurrences(of: #"[!?…]|[.,](?=\s|$)"#, with: " ", options: .regularExpression))
         if fullMatch(#"(?:odak|odaklanma)(?: modu| modunu)? (?:kapat|bitir|durdur|iptal et)|odağı (?:kapat|bitir|boz|durdur)|odak modundan çık"#, q) != nil { return .stop }
         if fullMatch(#"(?:odak|odaklanma) modu(?:nu aç|nu başlat|na geç)?|odaklanıyorum|odaklanacağım|odağı başlat"#, q) != nil { return .start(minutes: usual) }
-        let act = #"(?:odaklan|odaklanacağım|odaklanmak istiyorum|odaklanalım|odak modu(?:nu aç|nu başlat)?|odak(?: başlat| kur)?)"#
+        let act = #"(?:odaklan|odaklanacağım|odaklanmak istiyorum|odaklanalım|odak(?: modu(?:nu)?)?(?: aç| başlat| kur)?)"#
         guard let g = fullMatch(#"(.+?) (dakika|saat)(?:lık|lik)?(?: boyunca)? "# + act, q), let value = VideoAction.number(g[0]) else { return nil }
         let minutes = Int((value * (g[1] == "saat" ? 60 : 1)).rounded())
         return (5...240).contains(minutes) ? .start(minutes: minutes) : nil
