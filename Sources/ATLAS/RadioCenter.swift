@@ -18,6 +18,8 @@ final class RadioCenter: NSObject {
     private let titles = StreamTitle()
     private var queue: [RadioStation] = []
     private var place = 0
+    /// The kind the running list was asked for.
+    private var kind: RadioGenre?
     private var ducked = false
     private var watch: Timer?
     private var silentChecks = 0
@@ -43,7 +45,12 @@ final class RadioCenter: NSObject {
             }
             return await open(await directory.popular(), missing: "Rehberde açabileceğim bir radyo bulamadım.")
         case .genre(let genre):
-            return await open(await directory.genre(genre), missing: "Rehberde \(genre.title) radyosu bulamadım.", kind: genre.title)
+            // Without the directory the remembered station can still play.
+            let list = shelf.order(await directory.genre(genre) ?? [], for: genre)
+            guard !list.isEmpty else { return .error("Şu an açabileceğim bir \(genre.title) radyosu bulamadım.") }
+            let result = await play(list, single: false)
+            if !result.isError, let current { kind = genre; shelf.remember(current, for: genre) }
+            return result
         case .station(let name):
             if let own = shelf.favorites.first(where: { WakeNames.same($0.name, name) }) { return await play([own], single: true) }
             guard let found = await directory.find(name) else { return Self.unreachable }
@@ -53,7 +60,11 @@ final class RadioCenter: NSObject {
             guard queue.count > 1 else { return .error("Sırada başka radyo yok. “Haber radyosu aç” gibi bir tür söyleyebilirsin.") }
             let step = command == .next ? 1 : queue.count - 1
             let order = (0..<queue.count).map { queue[(place + step + (command == .next ? $0 : queue.count - $0)) % queue.count] }
-            return await play(order, single: false, keepQueue: true)
+            let same = kind
+            let result = await play(order, single: false, keepQueue: true)
+            // Going on to another channel makes that one the usual one.
+            if !result.isError, let same, let current { kind = same; shelf.remember(current, for: same) }
+            return result
         case .playing:
             guard let current else { return .ok("Şu an radyo çalmıyor.") }
             return .ok(titles.text.map { "\(current.name). Yayında: \($0)" } ?? "\(current.name) çalıyor. Bu yayın şarkı adını göndermiyor.")
@@ -67,7 +78,7 @@ final class RadioCenter: NSObject {
 
     private static let unreachable = ToolOutcome.error("Radyo rehberine ulaşamadım. İnternet bağlantını kontrol et.")
 
-    private func open(_ list: [RadioStation]?, missing: String, kind: String? = nil) async -> ToolOutcome {
+    private func open(_ list: [RadioStation]?, missing: String) async -> ToolOutcome {
         guard let list else { return Self.unreachable }
         guard !list.isEmpty else { return .error(missing) }
         return await play(list, single: false)
@@ -88,6 +99,7 @@ final class RadioCenter: NSObject {
     private func play(_ list: [RadioStation], single: Bool, keepQueue: Bool = false, queue chosen: [RadioStation]? = nil, place row: Int = 0) async -> ToolOutcome {
         turn += 1
         let mine = turn
+        kind = nil
         await silenceOthers?()
         guard mine == turn, !Task.isCancelled else { return .error("İptal edildi.") }
         var skipped = 0
