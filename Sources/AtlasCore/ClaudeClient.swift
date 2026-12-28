@@ -50,14 +50,15 @@ public final class ClaudeClient {
         self.model = model
     }
 
-    public func send(system: String, messages: [ChatMessage], maxTokens: Int) async throws -> ClaudeReply {
+    public func send(system: String, messages: [ChatMessage], maxTokens: Int, effort: String? = nil) async throws -> ClaudeReply {
         var request = makeRequest(path: "messages", method: "POST")
-        let body: [String: Any] = [
+        var body: [String: Any] = [
             "model": model,
             "max_tokens": maxTokens,
             "system": system,
             "messages": messages.map { ["role": $0.role.rawValue, "content": $0.text] },
         ]
+        if let effort { body["output_config"] = ["effort": effort] }
         request.httpBody = try JSONSerialization.data(withJSONObject: body)
         let data = try await perform(request)
 

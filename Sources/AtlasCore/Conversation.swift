@@ -83,6 +83,13 @@ public final class Conversation {
     }
 
     /// Returns ATLAS's reply. Returns "" without sending when a request is already in flight.
+    /// One separate request without history, tools or memory: tidying an idea, working on copied text.
+    public func oneShot(system: String, text: String) async throws -> (text: String, cut: Bool) {
+        let limit = 8_000
+        let reply = try await client.send(system: system, messages: [ChatMessage(role: .user, text: text)], maxTokens: limit, effort: "low")
+        return (reply.text.trimmingCharacters(in: .whitespacesAndNewlines), reply.outputTokens >= limit)
+    }
+
     public func send(_ text: String, spoken: Bool = false, voiceStatus: String? = nil) async throws -> String {
         guard !isWaiting else { return "" }
         isWaiting = true

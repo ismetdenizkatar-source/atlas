@@ -15,6 +15,20 @@ final class DayCenter {
     private var ringing: Task<Void, Never>?
     private var lastEventCheck = Date.distantPast
     private var runningRoutine = false
+    /// Reminders that waited for the end of a focus session.
+    private var held: [String] = []
+    private let defaults = UserDefaults.standard
+    private var focus: (until: Date, minutes: Int, music: Bool)? {
+        get {
+            let until = defaults.double(forKey: "focus.until")
+            return until > 0 ? (Date(timeIntervalSince1970: until), defaults.integer(forKey: "focus.minutes"), defaults.bool(forKey: "focus.music")) : nil
+        }
+        set {
+            defaults.set(newValue?.until.timeIntervalSince1970 ?? 0, forKey: "focus.until")
+            defaults.set(newValue?.minutes ?? 0, forKey: "focus.minutes")
+            defaults.set(newValue?.music ?? false, forKey: "focus.music")
+        }
+    }
 
     init(settings: Settings, tools: MacToolExecutor, voice: VoiceController, chat: ChatWindowController) {
         self.settings = settings
@@ -45,7 +59,8 @@ final class DayCenter {
     }
 
     private func fire(_ item: AlarmItem, late: Bool) {
-        let text = AlarmBook.announcement(item, late: late, clock: Self.clock.string(from: late ? item.fireAt : Date()))
+        let ends = item.kind == .timer && item.label == FocusCommand.label && focus != nil
+        let text = ends ? endFocus(finished: true) : AlarmBook.announcement(item, late: late, clock: Self.clock.string(from: late ? item.fireAt : Date()))
         chat.append("BİLGİ", text)
         ringing?.cancel()
         // An alarm rings until it is stopped, for two minutes at most. A timer speaks once.
@@ -88,6 +103,8 @@ final class DayCenter {
 
     private func speakUp(_ text: String) async {
         chat.append("HATIRLATMA", text)
+        // A session that should have ended long ago (ATLAS was closed) must not silence anything.
+        if let focus, Date() < focus.until.addingTimeInterval(60) { held.append(text); return }
         guard !(settings.quietNights && EventReminder.isQuiet(now: Date(), timeZone: .current)) else { return }
         NSSound(named: "Glass")?.play()
         await voice.announce(text, waitUpTo: 60)
@@ -110,6 +127,35 @@ final class DayCenter {
         return formatter
     }()
 
+    // MARK: Focus
+
+    private func startFocus(_ minutes: Int) async -> String {
+        _ = alarms.cancel(.timer, label: FocusCommand.label)
+        held = []
+        let started = startTimer(seconds: minutes * 60, label: FocusCommand.label)
+        guard alarms.items.contains(where: { $0.label == FocusCommand.label }) else { return started }
+        focus = (Date().addingTimeInterval(TimeInterval(minutes * 60)), minutes, false)
+        let calm = "Odak başladı, \(AlarmBook.duration(minutes * 60)). Hatırlatmaları sessiz tutuyorum, alarmlar çalar."
+        // The user's own routine decides what happens; otherwise a playlist made for it.
+        if let own = routines.named("Odak") { return calm + " " + (await run(own)) }
+        let list = tools.deckPlaylists().first { FocusCommand.isFocusMusic($0.name) }
+        guard let list else { return calm + " Müzik de istersen “Odak” adında bir playlist ya da rutin yap." }
+        let music = tools.deckPlay(list, track: nil, shuffle: true)
+        guard !music.isError else { return calm + " " + music.text }
+        focus?.music = true
+        return calm
+    }
+
+    private func endFocus(finished: Bool) -> String {
+        guard let session = focus else { return "Odak modu açık değil." }
+        focus = nil
+        _ = alarms.cancel(.timer, label: FocusCommand.label)
+        check()
+        if session.music { Task { _ = await tools.run("muzik", input: ["islem": "duraklat"]) } }
+        defer { held = [] }
+        return FocusCommand.ending(minutes: finished ? session.minutes : nil, held: held)
+    }
+
     // MARK: Commands
 
     func startTimer(seconds: Int, label: String?) -> String {
@@ -129,6 +175,11 @@ final class DayCenter {
 
     /// nil: not one of these commands, so the model answers.
     func reply(to text: String) async -> String? {
+        switch FocusCommand.parse(text) {
+        case .start(let minutes): return await startFocus(minutes)
+        case .stop: return endFocus(finished: false)
+        case nil: break
+        }
         guard let command = DayCommand.parse(text, routines: routines.routines.map(\.name)) else { return nil }
         switch command {
         case .timer(let seconds): return startTimer(seconds: seconds, label: nil)

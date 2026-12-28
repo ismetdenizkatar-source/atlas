@@ -14,6 +14,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var listeningItem: NSMenuItem?
     private var guestItem: NSMenuItem?
     private lazy var projects = ProjectCenter(settings: settings)
+    private lazy var assist = AssistCenter(chat: chat, book: projects.book)
     private lazy var day = DayCenter(settings: settings, tools: tools, voice: voice, chat: chat)
     private lazy var airDeck = AirDeckController(settings: settings)
     private var airDeckItem: NSMenuItem?
@@ -100,6 +101,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         day.start()
         projects.onNews = { [weak self] text in self?.day.notify(text) }
         projects.start()
+        assist.announce = { [weak self] text in await self?.voice.announce(text, waitUpTo: 60) }
+        assist.start()
         hotKey = HotKey { [weak self] in
             self?.openChat()
             self?.voice.toggleTalk()
@@ -159,6 +162,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             chat.conversation?.localReply = { [weak self] text in
                 guard let self else { return nil }
                 if let answer = self.slideReply(text) { return answer }
+                if let answer = await self.assist.reply(to: text) { return answer }
                 if let answer = await self.day.reply(to: text) { return answer }
                 return await self.projects.reply(to: text, privateMode: self.chat.conversation?.privateMode ?? false)
             }
