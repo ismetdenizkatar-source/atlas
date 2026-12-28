@@ -90,6 +90,29 @@ public final class Conversation {
         return (reply.text.trimmingCharacters(in: .whitespacesAndNewlines), reply.outputTokens >= limit)
     }
 
+    /// A picture the user approved, looked at by the stronger model. Nothing else goes along.
+    public func look(system: String, question: String, jpeg: Data) async throws -> String {
+        let message: JSONValue = ["role": "user", "content": [
+            ["type": "image", "source": ["type": "base64", "media_type": "image/jpeg", "data": .string(jpeg.base64EncodedString())]],
+            ["type": "text", "text": .string(question)],
+        ]]
+        let turn = try await client.complete(system: system, messages: [message], tools: [], model: Self.expertModel, maxTokens: 4_000, effort: "low")
+        let text = turn.text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else { throw AtlasError.emptyReply }
+        return text
+    }
+
+    /// Keeps an answer given outside the normal path, so "peki nasıl düzeltirim" is understood.
+    public func keep(user: String, reply: String) {
+        history.append(ChatMessage(role: .user, text: user))
+        history.append(ChatMessage(role: .assistant, text: reply))
+        if history.count > Self.historyMessages { history.removeFirst(2) }
+        if !privateMode { log?.append(user: user, reply: reply) }
+    }
+
+    /// Called after every answer of the model.
+    public var onExchange: ((String, String) -> Void)?
+
     public func send(_ text: String, spoken: Bool = false, voiceStatus: String? = nil) async throws -> String {
         guard !isWaiting else { return "" }
         isWaiting = true
@@ -153,6 +176,7 @@ public final class Conversation {
         let turkish = SpeechText.dropForeignSentences(reply)
         if !turkish.isEmpty { reply = turkish }
         if !reply.isEmpty, !privateMode { log?.append(user: text, reply: reply) }
+        if !reply.isEmpty { onExchange?(text, reply) }
         history.append(user)
         history.append(ChatMessage(role: .assistant, text: (actions + [reply]).joined(separator: "\n")))
         if history.count > Self.historyMessages {

@@ -15,6 +15,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var guestItem: NSMenuItem?
     private lazy var projects = ProjectCenter(settings: settings)
     private lazy var assist = AssistCenter(chat: chat, book: projects.book)
+    private lazy var studio = StudioCenter(chat: chat, tools: tools, voice: voice, book: projects.book, settings: settings)
     private lazy var day = DayCenter(settings: settings, tools: tools, voice: voice, chat: chat)
     private lazy var airDeck = AirDeckController(settings: settings)
     private var airDeckItem: NSMenuItem?
@@ -164,12 +165,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             chat.conversation?.localReply = { [weak self] text in
                 guard let self else { return nil }
                 if let answer = self.slideReply(text) { return answer }
+                if let answer = await self.studio.reply(to: text) { return answer }
                 if let answer = await self.radioReply(text) { return answer }
                 if let answer = await self.assist.reply(to: text) { return answer }
                 if let answer = await self.day.reply(to: text) { return answer }
                 return await self.projects.reply(to: text, privateMode: self.chat.conversation?.privateMode ?? false)
             }
-            chat.conversation?.extraContext = { [weak self] text in self?.projects.book.context(for: text) }
+            chat.conversation?.extraContext = { [weak self] text in self?.studio.context ?? self?.projects.book.context(for: text) }
+            chat.conversation?.onExchange = { [weak self] user, reply in self?.studio.heard(user, reply) }
             chat.conversation?.memory = memoryStore
             chat.conversation?.dictionary = dictionary
             chat.conversation?.systemStatus = { [weak self] in
