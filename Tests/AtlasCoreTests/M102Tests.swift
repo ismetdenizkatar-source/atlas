@@ -9,9 +9,11 @@ final class M102RadioCommandTests: XCTestCase {
     private func genre(_ s: String) -> String? { if case .genre(let g)? = p(s) { return g.title }; return nil }
 
     func testStationsAndGenres() {
-        for s in ["haberleri aç", "Haber radyosu aç", "Atlas, radyoda haber aç", "radyodan haberleri aç"] { XCTAssertEqual(genre(s), "haber", s) }
+        for s in ["haber kanalı aç", "Atlas, bana bir haber kanalı aç.", "haber kanalını aç", "haberleri dinleyelim", "haber aç", "haberleri aç", "Haber radyosu aç", "Atlas, radyoda haber aç", "radyodan haberleri aç"] { XCTAssertEqual(genre(s), "haber", s) }
         XCTAssertEqual(genre("radyoda caz bir şey aç"), "caz")
         XCTAssertEqual(genre("radyoda türkü çal"), "türkü")
+        XCTAssertEqual(genre("spor kanalı aç"), "spor")
+        XCTAssertNil(p("YouTube kanalı aç"))
         XCTAssertEqual(p("Kral FM aç"), .station("kral fm"))
         XCTAssertEqual(p("NTV radyoyu aç"), .station("ntv"))
         XCTAssertEqual(p("TRT Haber radyosunu aç"), .station("trt haber"))
@@ -106,6 +108,11 @@ final class M102DirectoryTests: XCTestCase {
         XCTAssertEqual(RadioShelf(defaults: defaults).last, s)
         XCTAssertTrue(shelf.remove(s).contains("çıkarıldı"))
         XCTAssertTrue(shelf.favorites.isEmpty)
+        let other = RadioStation(id: "2", name: "NTV Radyo", url: "https://a.example.com/2", clicks: 9), news = RadioCommand.newsGenre
+        XCTAssertEqual(shelf.order([other, s], for: news), [other, s])
+        shelf.remember(s, for: news)
+        XCTAssertEqual(shelf.order([other, s], for: news), [s, other])
+        XCTAssertEqual(shelf.order([], for: news), [s])
         XCTAssertTrue(WakeNames.same("NTV Radyo", "ntv"))
     }
 }

@@ -68,7 +68,11 @@ public enum RadioCommand: Equatable {
         if match(#"hangi radyo(?: çalıyor| bu| açık)?|bu hangi radyo|radyoda (?:ne|hangi şarkı) (?:çalıyor|var)"#) != nil { return .playing }
         if active, match(#"(?:bu )?(?:ne|hangi şarkı) çalıyor|bu şarkı ne|bu ne"#) != nil { return .playing }
         if match(#"radyo(?:yu)?(?: aç| çal| başlat)|radyo"#) != nil { return .resume }
-        if match(#"haberleri aç|haber aç"#) != nil { return .genre(RadioGenre.all[0].genre) }
+        // "haber kanalı aç", "bana bir haber kanalı aç", "haberleri dinleyelim": straight to the news, no question.
+        if match(#"(?:bana )?(?:bir )?(?:haber(?:ler|leri|i)?|son dakika)(?: kanal(?:ı|ını|ları|larını))?(?: aç| açar mısın| çal| başlat| dinleyelim| dinlemek istiyorum)|haber kanalı"#) != nil {
+            return .genre(RadioGenre.all[0].genre)
+        }
+        if let kind = match(#"(?:bana )?(?:bir )?(.+?) kanal(?:ı|ını|ları|larını)(?: aç| açar mısın| çal)"#)?.first, let genre = RadioGenre.named(kind) { return .genre(genre) }
 
         let open = #"(?: aç| açar mısın| çal| dinleyelim| dinlemek istiyorum| bul)"#
         let filler = #"(?: bir şey(?:ler)?| müzik| müziği| çalan bir şey)?"#
@@ -228,6 +232,15 @@ public final class RadioShelf {
     public var last: RadioStation? {
         get { read("radio.last").first }
         set { write(newValue.map { [$0] } ?? [], "radio.last") }
+    }
+
+    /// The station of this kind heard last, so "haber kanalı aç" goes on with the user's own channel.
+    public func remember(_ station: RadioStation, for genre: RadioGenre) { write([station], "radio.genre." + genre.tag) }
+
+    /// The remembered station first, then the others.
+    public func order(_ list: [RadioStation], for genre: RadioGenre) -> [RadioStation] {
+        guard let own = read("radio.genre." + genre.tag).first else { return list }
+        return [own] + list.filter { $0.url != own.url }
     }
 
     public func add(_ station: RadioStation) -> String {
