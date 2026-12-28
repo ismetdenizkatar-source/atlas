@@ -28,6 +28,7 @@ final class MacToolExecutor: ToolExecutor, SessionContext, MusicAccessStatus, Me
     /// Timers, alarms, routines and calendar reminders. Set once by the app delegate.
     var day: DayCenter!
     var projects: ProjectCenter!
+    let radio = RadioCenter()
 
     init() {
         let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
@@ -45,6 +46,17 @@ final class MacToolExecutor: ToolExecutor, SessionContext, MusicAccessStatus, Me
         case "hafiza": return editMemory(ToolArgs.string(input,"metin"))
         case "uygulama_kapat": return await quitApp(input)
         case "muzik":
+            // The radio and the music never play over each other.
+            if radio.isPlaying {
+                switch ToolArgs.string(input, "islem") {
+                case "duraklat": return await radio.run(.stop)
+                case "sonraki": return await radio.run(.next)
+                case "onceki": return await radio.run(.previous)
+                case "calan": return await radio.run(.playing)
+                case "cal", "bastan": radio.stop()
+                default: break
+                }
+            }
             if ToolArgs.string(input,"islem") == "sonraki", memory.learnMusic,
                let previous = memory.favorites.first { memory.record(previous,skip:true) }
             let result = await music(input)
@@ -57,6 +69,9 @@ final class MacToolExecutor: ToolExecutor, SessionContext, MusicAccessStatus, Me
         case "uygulama_ac": return await openApp(input)
         case "muzik_kutuphane": return library(input)
         case "ses_duzeyi": return volume(input)
+        case "radyo":
+            guard let command = RadioCommand.tool(input) else { return .error("Bilinmeyen işlem.") }
+            return await radio.run(command)
         case "zamanlayici_kur": return startTimer(input)
         case "zamanlayici_durum": return .ok(day.alarms.status())
         case "zamanlayici_iptal":
@@ -124,18 +139,39 @@ final class MacToolExecutor: ToolExecutor, SessionContext, MusicAccessStatus, Me
 
     func musicStateChanged(_ playing: Bool) {
         applePlaying = playing
-        onPlayback?(applePlaying || videoPlaying)
+        // The user pressed play in Music itself.
+        if playing, radio.isPlaying { radio.stop() }
+        onPlayback?(applePlaying || videoPlaying || radio.isPlaying)
     }
 
     private func videoStateChanged(_ playing: Bool) {
         videoPlaying = playing
-        onPlayback?(applePlaying || videoPlaying)
+        if playing, radio.isPlaying { radio.stop() }
+        onPlayback?(applePlaying || videoPlaying || radio.isPlaying)
     }
 
     private var lastWasVideo = false
+    private var lastWasRadio = false
+
+    /// Connects the radio to the rest. Called once.
+    func startRadio() {
+        radio.onChange = { [weak self] playing in
+            guard let self else { return }
+            self.onPlayback?(self.applePlaying || self.videoPlaying || playing)
+        }
+        radio.silenceOthers = { [weak self] in
+            guard let self else { return }
+            if self.videoActive { _ = await self.run("brave", input: ["islem": "duraklat"]) }
+            guard self.applePlaying else { return }
+            self.applePlaying = false
+            _ = await self.music(["islem": "duraklat"])
+        }
+    }
 
     /// One button for "whatever is playing": the video if a video plays, otherwise the Music app or Spotify.
     func togglePlayback() async -> ToolOutcome {
+        if radio.isPlaying { lastWasRadio = true; return await radio.run(.stop) }
+        if lastWasRadio, !applePlaying, !videoActive { lastWasRadio = false; return await radio.run(.resume) }
         if videoActive {
             lastWasVideo = true
             return await run("brave", input: ["islem": "duraklat"])
@@ -149,6 +185,15 @@ final class MacToolExecutor: ToolExecutor, SessionContext, MusicAccessStatus, Me
     }
 
     func duckMusic(_ lower: Bool) {
+        if radio.isPlaying || !lower { radio.duck(lower) }
+        if lower, radio.isPlaying {
+            volumeTimeout?.cancel()
+            volumeTimeout = Task { [weak self] in
+                do { try await Task.sleep(nanoseconds: 12_000_000_000) } catch { return }
+                self?.duckMusic(false)
+            }
+            return
+        }
         // A YouTube video in Brave has no volume Apple Event; lower the Mac's output for a moment instead.
         if lower, videoActive, temporarySystemVolume == nil { duckSystem(true); return }
         if !lower, temporarySystemVolume != nil { duckSystem(false) }

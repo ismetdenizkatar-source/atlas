@@ -234,7 +234,7 @@ final class DayCenter {
         while true {
             let alert = NSAlert()
             alert.messageText = "Rutinler"
-            alert.informativeText = warning + "Her satır bir rutin: “Ad: adım; adım”. Adını söyleyince çalışır.\nAdımlar: aç <uygulama> · playlist <ad> · şarkı <ad> · ses <0-100> · zamanlayıcı <dakika> · duraklat · söyle <cümle>"
+            alert.informativeText = warning + "Her satır bir rutin: “Ad: adım; adım”. Adını söyleyince çalışır.\nAdımlar: aç <uygulama> · playlist <ad> · şarkı <ad> · ses <0-100> · zamanlayıcı <dakika> · radyo <ad ya da tür> · duraklat · söyle <cümle>"
             let view = NSTextView(frame: NSRect(x: 0, y: 0, width: 520, height: 200))
             view.isRichText = false
             view.font = .systemFont(ofSize: 13)
